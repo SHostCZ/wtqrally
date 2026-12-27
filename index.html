@@ -9,10 +9,10 @@
     <meta name="theme-color" content="#0B0D10" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>WTQ Rally — 3D Rally Pacenotes &amp; Navigation</title>
+    <title>WTQ Rally — Worldwide 3D Rally Pacenotes &amp; Navigation</title>
     <meta
       name="description"
-      content="Minimalist 3D rally pacenotes generator and 3D car navigation. Enter your destination and get real curvature-based pacenotes, a 3D color-coded road, and a voice co-driver."
+      content="Minimalist worldwide 3D rally pacenotes generator and 3D car navigation. Tap any road on the world map to generate real curvature pacenotes, a 3D color-coded road, and a voice co-driver."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.json" />
@@ -25,79 +25,94 @@
   </head>
   <body>
     <div id="app">
-      <!-- Full-bleed 3D WebGL Canvas -->
-      <div id="scene-container" aria-label="3D Rally Navigation View"></div>
+      <!-- Full-bleed 3D WebGL Canvas (active during 3D navigation) -->
+      <div id="scene-container" class="hidden" aria-label="3D Rally Navigation View"></div>
 
       <!-- Screen-space Floating Pacenote Badges over the 3D road -->
       <div id="badges-layer" aria-hidden="true"></div>
 
-      <!-- ================= ROUTE PICKER OVERLAY (MINIMALIST HOME) ================= -->
-      <main id="picker-screen" class="picker-screen">
-        <div class="picker-card">
-          <header class="brand-header">
-            <div class="brand-mark">
-              <span class="brand-dot"></span>
-              <h1>WTQ RALLY</h1>
-            </div>
-            <p class="brand-sub">Zadej cíl — vygeneruji reálné rally pacenotes a 3D navigaci.</p>
-          </header>
+      <!-- ================= WORLDWIDE INTERACTIVE MAP PICKER ================= -->
+      <main id="picker-screen" class="map-picker-screen">
+        <div id="world-map" class="world-map" aria-label="Interaktivní mapa světa"></div>
 
-          <form id="route-form" class="route-form" autocomplete="off">
-            <!-- Start field (collapsible / defaults to GPS or custom) -->
-            <div class="input-group">
-              <label for="start-input" class="input-label">ODKUD</label>
-              <div class="input-wrap">
-                <input
-                  id="start-input"
-                  type="text"
-                  class="text-input"
-                  placeholder="Moje poloha (GPS) nebo město…"
-                  aria-label="Startovní bod"
-                />
-                <button
-                  type="button"
-                  id="gps-start-btn"
-                  class="icon-inline-btn"
-                  title="Použít moji GPS polohu"
-                  aria-label="Použít moji GPS polohu"
-                >
+        <!-- Top floating minimalist search + brand -->
+        <div class="map-top-bar">
+          <div class="map-search-shell">
+            <div class="map-brand-badge" aria-label="WTQ Rally">
+              <span class="brand-dot"></span>
+              <h1>WTQ</h1>
+            </div>
+            <input
+              id="map-search-input"
+              type="text"
+              class="map-search-input"
+              placeholder="Hledej místo kdekoli na světě…"
+              autocomplete="off"
+              aria-label="Hledat místo na mapě světa"
+            />
+            <button
+              type="button"
+              id="map-gps-btn"
+              class="map-icon-btn"
+              title="Nastavit moji GPS polohu jako Start (A)"
+              aria-label="Použít moji GPS polohu"
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+              </svg>
+            </button>
+            <div id="map-suggestions" class="suggestions-list" role="listbox"></div>
+          </div>
+
+          <!-- Compact worldwide quick-jump stages -->
+          <div id="stages-strip" class="stages-strip" aria-label="Ikonické trasy po světě"></div>
+        </div>
+
+        <!-- Right zoom controls on map -->
+        <div class="map-right-controls">
+          <div class="hud-pill-stack">
+            <button id="map-zoom-in" class="hud-stack-btn" aria-label="Přiblížit mapu">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+            <div class="hud-stack-divider"></div>
+            <button id="map-zoom-out" class="hud-stack-btn" aria-label="Oddálit mapu">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M5 12h14" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom floating route action bar -->
+        <div class="map-bottom-dock">
+          <div class="map-dock-card">
+            <div class="map-dock-row">
+              <div class="map-dock-info">
+                <div id="map-instruction" class="map-instruction">Klepni na mapu pro Start (A)</div>
+                <div id="map-route-stats" class="map-route-stats hidden"></div>
+              </div>
+              <div id="map-pin-actions" class="map-pin-actions hidden">
+                <button type="button" id="map-swap-btn" class="dock-mini-btn" title="Prohodit Start a Cíl" aria-label="Prohodit Start a Cíl">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="3" />
-                    <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+                    <path d="M7 16V4m0 0-3 3m3-3 3 3M17 8v12m0 0 3-3m-3 3-3-3" />
+                  </svg>
+                </button>
+                <button type="button" id="map-clear-btn" class="dock-mini-btn" title="Smazat body" aria-label="Smazat body">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M18 6 6 18M6 6l12 12" />
                   </svg>
                 </button>
               </div>
-              <div id="start-suggestions" class="suggestions-list" role="listbox"></div>
             </div>
 
-            <!-- Destination field -->
-            <div class="input-group">
-              <label for="dest-input" class="input-label">KAM CHCEŠ JET</label>
-              <div class="input-wrap">
-                <input
-                  id="dest-input"
-                  type="text"
-                  class="text-input text-input-primary"
-                  placeholder="Např. Červenohorské sedlo, Šternberk, Karlštejn…"
-                  aria-label="Cíl cesty"
-                />
-              </div>
-              <div id="dest-suggestions" class="suggestions-list" role="listbox"></div>
-            </div>
-
-            <button type="submit" id="generate-btn" class="primary-btn">
-              <span class="btn-label">Vygenerovat 3D trasu &amp; pacenotes</span>
+            <button type="button" id="start-nav-btn" class="primary-btn hidden">
+              <span class="btn-label">Spustit 3D navigaci &amp; pacenotes</span>
               <span class="btn-spinner" aria-hidden="true"></span>
             </button>
-
-            <p id="form-error" class="form-error" role="alert"></p>
-          </form>
-
-          <!-- Iconic 1-tap Rally Stages -->
-          <section class="stages-section" aria-label="Rychlý výběr ikonických RZ">
-            <div class="section-label">NEBO VYZKOUŠEJ IKONICKOU TRASU</div>
-            <div id="stages-grid" class="stages-grid"></div>
-          </section>
+          </div>
         </div>
       </main>
 
@@ -105,7 +120,7 @@
       <div id="nav-hud" class="nav-hud hidden">
         <!-- Top bar -->
         <div class="hud-top">
-          <button id="close-nav-btn" class="hud-circle-btn" aria-label="Zpět na výběr trasy" title="Zpět na výběr trasy">
+          <button id="close-nav-btn" class="hud-circle-btn" aria-label="Zpět na mapu" title="Zpět na mapu">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
@@ -119,7 +134,6 @@
 
         <!-- Right vertical controls (matching IMG_6624.png) -->
         <div class="hud-right">
-          <!-- Camera mode & Co-driver audio -->
           <div class="hud-pill-stack">
             <button id="cam-toggle-btn" class="hud-stack-btn active" title="Přepnout 3D Auto / 3D Mapa" aria-label="Přepnout kameru">
               <span id="cam-toggle-label">3D</span>
@@ -143,7 +157,6 @@
             </button>
           </div>
 
-          <!-- Zoom +/- pill -->
           <div class="hud-pill-stack">
             <button id="zoom-in-btn" class="hud-stack-btn" aria-label="Přiblížit" title="Přiblížit">
               <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -158,20 +171,18 @@
             </button>
           </div>
 
-          <!-- Speedometer Box (exact style of IMG_6624.png) -->
           <div class="speed-box" aria-live="off">
             <div id="speed-value" class="speed-value">0</div>
             <div class="speed-unit">km/h</div>
           </div>
         </div>
 
-        <!-- Bottom Pacenotes Sheet (exact visual hierarchy of IMG_6624.png) -->
+        <!-- Bottom Pacenotes Sheet -->
         <section id="pacenote-sheet" class="pacenote-sheet" aria-label="Aktuální pacenotes">
           <button id="sheet-handle-btn" class="sheet-handle-btn" aria-label="Rozbalit seznam všech pacenotes">
             <span class="sheet-handle"></span>
           </button>
 
-          <!-- Playback strip (shown in SIM mode) -->
           <div id="sim-controls" class="sim-controls">
             <button id="play-pause-btn" class="sim-play-btn" aria-label="Start / Pauza">
               <svg id="play-icon" viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
@@ -200,7 +211,6 @@
             <span id="stage-title-mini" class="stage-title-mini">Tap handle for roadbook</span>
           </div>
 
-          <!-- Primary Hero Pacenote -->
           <div class="hero-note">
             <span id="hero-code" class="hero-code">R4</span>
             <span id="hero-evo" class="hero-evo">OPENS</span>
@@ -208,7 +218,6 @@
 
           <div class="sheet-divider"></div>
 
-          <!-- Next 2 Upcoming Pacenotes -->
           <div class="upcoming-grid">
             <div class="upcoming-col">
               <div id="next1-dist" class="upcoming-dist">30 m</div>
@@ -220,7 +229,6 @@
             </div>
           </div>
 
-          <!-- Expandable Full Roadbook -->
           <div id="roadbook-panel" class="roadbook-panel">
             <div class="roadbook-header">
               <span id="roadbook-summary">0 zatáček</span>

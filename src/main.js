@@ -13,9 +13,10 @@ import {
 } from './engine/routing.js';
 import { CoDriver } from './engine/codriver.js';
 import { RallyScene } from './scene/RallyScene.js';
+import { WorldMapPicker } from './map/WorldMapPicker.js';
 
 /**
- * WTQ Rally — Main Application Controller
+ * WTQ Rally — Main Controller (Worldwide Map Picker -> 3D Rally Navigation)
  */
 
 const dom = {
@@ -24,18 +25,21 @@ const dom = {
   pickerScreen: document.getElementById('picker-screen'),
   navHud: document.getElementById('nav-hud'),
 
-  routeForm: document.getElementById('route-form'),
-  startInput: document.getElementById('start-input'),
-  destInput: document.getElementById('dest-input'),
-  gpsStartBtn: document.getElementById('gps-start-btn'),
-  startSuggestions: document.getElementById('start-suggestions'),
-  destSuggestions: document.getElementById('dest-suggestions'),
-  generateBtn: document.getElementById('generate-btn'),
-  formError: document.getElementById('form-error'),
-  stagesGrid: document.getElementById('stages-grid'),
+  worldMap: document.getElementById('world-map'),
+  mapSearchInput: document.getElementById('map-search-input'),
+  mapSuggestions: document.getElementById('map-suggestions'),
+  mapGpsBtn: document.getElementById('map-gps-btn'),
+  stagesStrip: document.getElementById('stages-strip'),
+  mapZoomIn: document.getElementById('map-zoom-in'),
+  mapZoomOut: document.getElementById('map-zoom-out'),
+  mapInstruction: document.getElementById('map-instruction'),
+  mapRouteStats: document.getElementById('map-route-stats'),
+  mapPinActions: document.getElementById('map-pin-actions'),
+  mapSwapBtn: document.getElementById('map-swap-btn'),
+  mapClearBtn: document.getElementById('map-clear-btn'),
+  startNavBtn: document.getElementById('start-nav-btn'),
 
   closeNavBtn: document.getElementById('close-nav-btn'),
-  statusDot: document.getElementById('status-dot'),
   statusText: document.getElementById('status-text'),
 
   camToggleBtn: document.getElementById('cam-toggle-btn'),
@@ -73,9 +77,9 @@ const dom = {
 
 const state = {
   route: null,
-  selectedStart: null,
-  selectedDest: null,
-  driveMode: 'sim', // 'sim' | 'gps'
+  pendingTitle: '',
+  routeRequestSeq: 0,
+  driveMode: 'sim',
   isPlaying: false,
   simSpeedMultiplier: 1,
   currentDist: 0,
@@ -85,54 +89,8 @@ const state = {
   inNav: false,
 };
 
-const scene = new RallyScene(dom.sceneContainer);
+let scene = null;
 const coDriver = new CoDriver();
-
-/* ================= AUTOCOMPLETE HELPERS ================= */
-
-function setupAutocomplete(inputEl, listEl, onSelect) {
-  let timer = null;
-
-  inputEl.addEventListener('input', () => {
-    onSelect(null);
-    clearTimeout(timer);
-    const val = inputEl.value.trim();
-    if (val.length < 2) {
-      listEl.classList.remove('open');
-      listEl.innerHTML = '';
-      return;
-    }
-    timer = setTimeout(async () => {
-      const results = await searchPlaces(val);
-      if (!results.length) {
-        listEl.classList.remove('open');
-        return;
-      }
-      listEl.innerHTML = '';
-      for (const place of results) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'suggestion-item';
-        btn.innerHTML = `<span class="suggestion-title">${escapeHtml(place.label)}</span>${
-          place.sublabel ? `<span class="suggestion-sub">${escapeHtml(place.sublabel)}</span>` : ''
-        }`;
-        btn.addEventListener('click', () => {
-          inputEl.value = place.label;
-          onSelect(place);
-          listEl.classList.remove('open');
-        });
-        listEl.appendChild(btn);
-      }
-      listEl.classList.add('open');
-    }, 280);
-  });
-
-  document.addEventListener('click', (e) => {
-    if (!inputEl.contains(e.target) && !listEl.contains(e.target)) {
-      listEl.classList.remove('open');
-    }
-  });
-}
 
 function escapeHtml(str) {
   return String(str)
@@ -142,145 +100,184 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-setupAutocomplete(dom.startInput, dom.startSuggestions, (p) => {
-  state.selectedStart = p;
-});
-setupAutocomplete(dom.destInput, dom.destSuggestions, (p) => {
-  state.selectedDest = p;
-});
+/* ================= WORLDWIDE INTERACTIVE MAP PICKER ================= */
 
-dom.gpsStartBtn.addEventListener('click', async () => {
-  dom.startInput.placeholder = 'Zjišťuji GPS polohu…';
-  try {
-    const pos = await getCurrentPosition();
-    state.selectedStart = pos;
-    dom.startInput.value = 'Moje poloha (GPS)';
-  } catch {
-    showError('GPS poloha není dostupná. Zadej prosím startovní město.');
-  } finally {
-    dom.startInput.placeholder = 'Moje poloha (GPS) nebo město…';
-  }
+const mapPicker = new WorldMapPicker(dom.worldMap, {
+  onPointsChange: (start, end) => handleMapPointsChange(start, end),
 });
 
-/* ================= ICONIC STAGES CHIPS ================= */
+async function handleMapPointsChange(start, end) {
+  const reqId = ++state.routeRequestSeq;
 
-function renderStagesGrid() {
-  dom.stagesGrid.innerHTML = '';
-  for (const stage of ICONIC_STAGES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'stage-chip';
-    btn.innerHTML = `
-      <div class="stage-chip-name">${escapeHtml(stage.name)}</div>
-      <div class="stage-chip-meta">${escapeHtml(stage.region)} · ${escapeHtml(stage.distanceHint)}</div>
-    `;
-    btn.addEventListener('click', () => {
-      launchRoute(stage.start, stage.end, stage.name, stage.region);
-    });
-    dom.stagesGrid.appendChild(btn);
-  }
-}
-renderStagesGrid();
-
-/* ================= ROUTE GENERATION ================= */
-
-function showError(msg) {
-  dom.formError.textContent = msg;
-  dom.formError.classList.toggle('visible', Boolean(msg));
-}
-
-function setLoading(loading) {
-  dom.generateBtn.classList.toggle('loading', loading);
-  dom.generateBtn.querySelector('.btn-label').textContent = loading
-    ? 'Generuji 3D cestu & pacenotes…'
-    : 'Vygenerovat 3D trasu & pacenotes';
-}
-
-dom.routeForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  showError('');
-
-  const destText = dom.destInput.value.trim();
-  if (!destText && !state.selectedDest) {
-    showError('Zadej prosím cíl cesty nebo vyber jednu z tras níže.');
-    dom.destInput.focus();
+  if (!start && !end) {
+    state.route = null;
+    state.pendingTitle = '';
+    dom.mapInstruction.textContent = 'Klepni na mapu pro Start (A)';
+    dom.mapRouteStats.classList.add('hidden');
+    dom.mapPinActions.classList.add('hidden');
+    dom.startNavBtn.classList.add('hidden');
     return;
   }
 
-  setLoading(true);
+  dom.mapPinActions.classList.remove('hidden');
+
+  if (start && !end) {
+    state.route = null;
+    dom.mapInstruction.textContent = 'Klepni na mapu pro Cíl (B)';
+    dom.mapRouteStats.textContent = `Start: ${start.label}`;
+    dom.mapRouteStats.classList.remove('hidden');
+    dom.startNavBtn.classList.add('hidden');
+    return;
+  }
+
+  // Both A and B set — fetch real road route worldwide & preview on dark map
+  dom.mapInstruction.textContent = 'Počítám trasu a pacenotes…';
+  dom.mapRouteStats.classList.add('hidden');
+  dom.startNavBtn.classList.remove('hidden');
+  dom.startNavBtn.classList.add('loading');
+
   try {
-    let dest = state.selectedDest;
-    if (!dest) {
-      const results = await searchPlaces(destText);
-      if (!results.length) {
-        throw new Error(`Nepodařilo se najít místo „${destText}“.`);
-      }
-      dest = results[0];
-      state.selectedDest = dest;
-    }
+    const { rawPoints } = await fetchRoadRoute(start, end);
+    if (reqId !== state.routeRequestSeq) return; // stale request
 
-    let start = state.selectedStart;
-    const startText = dom.startInput.value.trim();
-    if (!start && startText && startText !== 'Moje poloha (GPS)') {
-      const results = await searchPlaces(startText);
-      if (results.length) start = results[0];
-    }
-    if (!start) {
-      try {
-        start = await getCurrentPosition(3500);
-      } catch {
-        // Default start ~8 km south-west of destination for instant 3D route preview
-        start = {
-          lat: dest.lat - 0.055,
-          lon: dest.lon - 0.065,
-          label: 'Start',
-        };
-      }
-    }
+    const name = state.pendingTitle || `${start.label} → ${end.label}`;
+    const route = buildRallyRoute(rawPoints, { name });
+    state.route = route;
+    state.pendingTitle = '';
 
-    const title = `${start.label} → ${dest.label}`;
-    await launchRoute(start, dest, title, 'WTQ Rally');
+    mapPicker.renderRoutePreview(route);
+
+    const km = (route.totalDistanceM / 1000).toFixed(1);
+    const hairpins = route.notes.filter((n) => n.isHairpin || n.grade <= 2).length;
+    dom.mapInstruction.textContent = route.name;
+    dom.mapRouteStats.textContent = `${km} km · ${route.notes.length} zatáček${
+      hairpins ? ` · ${hairpins} ostrých` : ''
+    } · přetáhni A/B pro úpravu`;
+    dom.mapRouteStats.classList.remove('hidden');
   } catch (err) {
-    showError(err.message || 'Nepodařilo se vygenerovat trasu.');
+    if (reqId !== state.routeRequestSeq) return;
+    dom.mapInstruction.textContent = 'Trasu se nepodařilo spočítat — zkus jiný bod na silnici.';
+    dom.startNavBtn.classList.add('hidden');
   } finally {
-    setLoading(false);
+    if (reqId === state.routeRequestSeq) {
+      dom.startNavBtn.classList.remove('loading');
+    }
+  }
+}
+
+// Worldwide search bar -> fly map anywhere on Earth
+let searchTimer = null;
+dom.mapSearchInput.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  const val = dom.mapSearchInput.value.trim();
+  if (val.length < 2) {
+    dom.mapSuggestions.classList.remove('open');
+    dom.mapSuggestions.innerHTML = '';
+    return;
+  }
+  searchTimer = setTimeout(async () => {
+    const results = await searchPlaces(val);
+    if (!results.length) {
+      dom.mapSuggestions.classList.remove('open');
+      return;
+    }
+    dom.mapSuggestions.innerHTML = '';
+    for (const place of results) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'suggestion-item';
+      btn.innerHTML = `<span class="suggestion-title">${escapeHtml(place.label)}</span>${
+        place.sublabel ? `<span class="suggestion-sub">${escapeHtml(place.sublabel)}</span>` : ''
+      }`;
+      btn.addEventListener('click', () => {
+        dom.mapSearchInput.value = place.label;
+        dom.mapSuggestions.classList.remove('open');
+        mapPicker.flyTo(place.lat, place.lon, 13);
+        // If Start already exists, set searched place as Destination; otherwise just fly there
+        if (mapPicker.start) {
+          mapPicker.setEnd(place, true);
+        }
+      });
+      dom.mapSuggestions.appendChild(btn);
+    }
+    dom.mapSuggestions.classList.add('open');
+  }, 260);
+});
+
+document.addEventListener('click', (e) => {
+  if (!dom.mapSearchInput.contains(e.target) && !dom.mapSuggestions.contains(e.target)) {
+    dom.mapSuggestions.classList.remove('open');
   }
 });
 
-async function launchRoute(start, end, name, subtitle = '') {
-  setLoading(true);
-  showError('');
+// GPS locate button -> fly map to user & set Start (A)
+dom.mapGpsBtn.addEventListener('click', async () => {
   try {
-    const { rawPoints } = await fetchRoadRoute(start, end);
-    const route = buildRallyRoute(rawPoints, { name, subtitle });
-
-    state.route = route;
-    state.currentDist = 0;
-    state.currentSpeedMs = 0;
-    state.activeNoteId = -1;
-    state.isPlaying = true;
-    state.inNav = true;
-
-    coDriver.reset();
-    scene.loadRoute(route);
-    scene.setCameraMode('chase');
-    dom.camToggleLabel.textContent = '3D';
-    dom.stageTitleMini.textContent = route.name;
-
-    buildRoadbookUI(route);
-    updatePlayIcons();
-
-    dom.pickerScreen.classList.add('hidden');
-    dom.navHud.classList.remove('hidden');
-
-    // Initial HUD refresh
-    const carState = sampleRouteAtDistance(route, 0);
-    updateHudForState(carState);
-  } catch (err) {
-    showError(err.message || 'Chyba při načítání trasy.');
-  } finally {
-    setLoading(false);
+    const pos = await getCurrentPosition(5000);
+    mapPicker.flyTo(pos.lat, pos.lon, 13);
+    mapPicker.setStart(pos, true);
+  } catch {
+    dom.mapInstruction.textContent = 'GPS není dostupná — klepni přímo na mapu.';
   }
+});
+
+dom.mapZoomIn.addEventListener('click', () => mapPicker.zoomIn());
+dom.mapZoomOut.addEventListener('click', () => mapPicker.zoomOut());
+dom.mapSwapBtn.addEventListener('click', () => mapPicker.swapPoints());
+dom.mapClearBtn.addEventListener('click', () => mapPicker.clear());
+
+// Quick-jump worldwide iconic stages strip
+function renderStagesStrip() {
+  dom.stagesStrip.innerHTML = '';
+  for (const stage of ICONIC_STAGES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'stage-pill';
+    btn.innerHTML = `<span>${escapeHtml(stage.name)}</span><span class="stage-pill-tag">${escapeHtml(stage.region)}</span>`;
+    btn.addEventListener('click', () => {
+      state.pendingTitle = stage.name;
+      mapPicker.setStartEnd(stage.start, stage.end);
+    });
+    dom.stagesStrip.appendChild(btn);
+  }
+}
+renderStagesStrip();
+
+/* ================= LAUNCH 3D NAVIGATION ================= */
+
+dom.startNavBtn.addEventListener('click', () => {
+  if (!state.route) return;
+  enter3DNavigation(state.route);
+});
+
+function enter3DNavigation(route) {
+  dom.pickerScreen.classList.add('hidden');
+  dom.sceneContainer.classList.remove('hidden');
+  dom.navHud.classList.remove('hidden');
+
+  if (!scene) {
+    scene = new RallyScene(dom.sceneContainer);
+  } else {
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  state.currentDist = 0;
+  state.currentSpeedMs = 0;
+  state.activeNoteId = -1;
+  state.isPlaying = true;
+  state.inNav = true;
+
+  coDriver.reset();
+  scene.loadRoute(route);
+  scene.setCameraMode('chase');
+  dom.camToggleLabel.textContent = '3D';
+  dom.stageTitleMini.textContent = route.name;
+
+  buildRoadbookUI(route);
+  updatePlayIcons();
+
+  const carState = sampleRouteAtDistance(route, 0);
+  updateHudForState(carState);
 }
 
 /* ================= ROADBOOK & PACENOTE HUD ================= */
@@ -325,22 +322,18 @@ function updateHudForState(carState) {
   const { route } = state;
   if (!route) return;
 
-  // Remaining distance pill
   const remKm = carState.remainingM / 1000;
   const remText = remKm >= 1 ? `${remKm.toFixed(1)} km to go` : `${Math.round(carState.remainingM)} m to go`;
   const prefix = state.driveMode === 'gps' ? 'GPS · On route' : 'On route';
   dom.statusText.textContent = `${prefix} · ${remText}`;
 
-  // Speedometer
   const kmh = Math.round((state.currentSpeedMs || carState.targetSpeedMs || 0) * 3.6);
   dom.speedValue.textContent = String(kmh);
 
-  // Scrubber
   if (route.totalDistanceM > 0) {
     dom.routeScrubber.value = String(Math.round((state.currentDist / route.totalDistanceM) * 1000));
   }
 
-  // Find current / next 2 pacenotes
   const notes = route.notes;
   let idx = notes.findIndex((n) => n.endDist >= state.currentDist - 8);
   if (idx === -1) idx = notes.length - 1;
@@ -369,7 +362,6 @@ function updateHudForState(carState) {
     dom.heroEvo.textContent = '';
   }
 
-  // Next 1
   if (next1) {
     const d1 = Math.max(0, next1.startDist - state.currentDist);
     dom.next1Dist.textContent = `${roundRallyDistance(d1) || Math.round(d1)} m`;
@@ -379,7 +371,6 @@ function updateHudForState(carState) {
     dom.next1Code.innerHTML = '<span style="color:#4ADE80">FINISH</span>';
   }
 
-  // Next 2
   if (next2) {
     const d2 = Math.max(0, next2.startDist - state.currentDist);
     dom.next2Dist.textContent = `${roundRallyDistance(d2) || Math.round(d2)} m`;
@@ -393,7 +384,6 @@ function updateHudForState(carState) {
 /* ================= FLOATING 3D CORNER BADGES ================= */
 
 function getArrowSvg(dir, color) {
-  // Curved rally turn arrow (right or left)
   const path =
     dir === 'R'
       ? 'M6 18V10a4 4 0 0 1 4-4h7m0 0-3.5-3.5M17 6l-3.5 3.5'
@@ -402,7 +392,7 @@ function getArrowSvg(dir, color) {
 }
 
 function renderProjectedBadges() {
-  if (!state.inNav || !state.route) {
+  if (!state.inNav || !state.route || !scene) {
     dom.badgesLayer.innerHTML = '';
     return;
   }
@@ -431,11 +421,14 @@ dom.closeNavBtn.addEventListener('click', () => {
   state.inNav = false;
   coDriver.reset();
   dom.navHud.classList.add('hidden');
+  dom.sceneContainer.classList.add('hidden');
   dom.pickerScreen.classList.remove('hidden');
   dom.badgesLayer.innerHTML = '';
+  setTimeout(() => mapPicker.invalidateSize(), 50);
 });
 
 dom.camToggleBtn.addEventListener('click', () => {
+  if (!scene) return;
   const next = scene.cameraMode === 'chase' ? 'map' : 'chase';
   scene.setCameraMode(next);
   dom.camToggleLabel.textContent = next === 'chase' ? '3D' : 'MAP';
@@ -465,13 +458,13 @@ dom.modeToggleBtn.addEventListener('click', () => {
   }
 });
 
-dom.zoomInBtn.addEventListener('click', () => scene.adjustZoom(-0.22));
-dom.zoomOutBtn.addEventListener('click', () => scene.adjustZoom(0.22));
+dom.zoomInBtn.addEventListener('click', () => scene?.adjustZoom(-0.22));
+dom.zoomOutBtn.addEventListener('click', () => scene?.adjustZoom(0.22));
 
 dom.sceneContainer.addEventListener(
   'wheel',
   (e) => {
-    if (!state.inNav) return;
+    if (!state.inNav || !scene) return;
     e.preventDefault();
     scene.adjustZoom(e.deltaY > 0 ? 0.12 : -0.12);
   },
@@ -497,7 +490,7 @@ dom.playPauseBtn.addEventListener('click', () => {
 });
 
 dom.routeScrubber.addEventListener('input', () => {
-  if (!state.route) return;
+  if (!state.route || !scene) return;
   const frac = Number(dom.routeScrubber.value) / 1000;
   state.currentDist = frac * state.route.totalDistanceM;
   coDriver.reset();
@@ -534,7 +527,6 @@ function startGpsWatch() {
         state.route.originLat,
         state.route.originLon
       );
-      // Snap to nearest route sample
       let bestDist = state.currentDist;
       let bestSq = Infinity;
       for (const s of state.route.samples) {
@@ -561,7 +553,7 @@ function stopGpsWatch() {
   }
 }
 
-/* ================= MAIN 60 FPS ANIMATION LOOP ================= */
+/* ================= 60 FPS RENDER LOOP ================= */
 
 let lastTs = performance.now();
 
@@ -570,8 +562,8 @@ function tick(now) {
   const dt = Math.min(0.05, (now - lastTs) / 1000);
   lastTs = now;
 
-  if (state.route) {
-    if (state.inNav && state.driveMode === 'sim' && state.isPlaying) {
+  if (state.inNav && state.route && scene) {
+    if (state.driveMode === 'sim' && state.isPlaying) {
       const sample = sampleRouteAtDistance(state.route, state.currentDist);
       const targetMs = sample.targetSpeedMs;
       state.currentSpeedMs += (targetMs - state.currentSpeedMs) * Math.min(1, dt * 4.5);
@@ -583,42 +575,17 @@ function tick(now) {
         state.currentSpeedMs = 0;
         updatePlayIcons();
       }
-    } else if (!state.inNav) {
-      // Gentle scenic ambient cruise on the background 3D stage behind the picker
-      state.currentDist = (state.currentDist + 14 * dt) % Math.max(1, state.route.totalDistanceM);
-      state.currentSpeedMs = 14;
     }
 
     const carState = sampleRouteAtDistance(state.route, state.currentDist);
     carState.speedMs = state.currentSpeedMs;
 
     scene.updateCar(carState, dt, false);
-
-    if (state.inNav) {
-      updateHudForState(carState);
-      coDriver.update(state.route, state.currentDist, state.currentSpeedMs);
-      renderProjectedBadges();
-    }
+    updateHudForState(carState);
+    coDriver.update(state.route, state.currentDist, state.currentSpeedMs);
+    renderProjectedBadges();
+    scene.render();
   }
-
-  scene.render();
 }
 
-/* ================= BOOTSTRAP AMBIENT BACKGROUND STAGE ================= */
-
-(async function bootstrap() {
-  requestAnimationFrame(tick);
-  // Preload Červenohorské sedlo in background so the 3D road is alive behind the picker
-  const stage = ICONIC_STAGES[1];
-  try {
-    const { rawPoints } = await fetchRoadRoute(stage.start, stage.end);
-    const route = buildRallyRoute(rawPoints, { name: stage.name, subtitle: stage.region });
-    if (!state.inNav) {
-      state.route = route;
-      scene.loadRoute(route);
-      scene.setCameraMode('map');
-    }
-  } catch {
-    // Non-critical background preview
-  }
-})();
+requestAnimationFrame(tick);

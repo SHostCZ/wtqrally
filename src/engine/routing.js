@@ -10,48 +10,44 @@
 
 export const ICONIC_STAGES = [
   {
-    id: 'ecce-homo',
-    name: 'Ecce Homo — Šternberk',
-    region: 'Olomoucký kraj, CZ',
-    distanceHint: '7.8 km',
-    start: { lat: 49.7347, lon: 17.3023, label: 'Šternberk' },
-    end: { lat: 49.7768, lon: 17.3672, label: 'Lipina / Ecce Homo' },
-  },
-  {
     id: 'cervenohorske-sedlo',
     name: 'Červenohorské sedlo',
-    region: 'Jeseníky, CZ',
-    distanceHint: '12.4 km',
+    region: 'CZ',
     start: { lat: 50.1047, lon: 17.1149, label: 'Kouty nad Desnou' },
     end: { lat: 50.1538, lon: 17.1631, label: 'Bělá pod Pradědem' },
   },
   {
-    id: 'trojak-barum',
-    name: 'Troják — Barum Rally',
-    region: 'Zlínský kraj, CZ',
-    distanceHint: '10.6 km',
-    start: { lat: 49.3278, lon: 17.8105, label: 'Hošťálková' },
-    end: { lat: 49.3736, lon: 17.7524, label: 'Rajnochovice' },
-  },
-  {
     id: 'stelvio-pass',
     name: 'Passo dello Stelvio',
-    region: 'Alps, IT',
-    distanceHint: '14.2 km',
+    region: 'IT',
     start: { lat: 46.5572, lon: 10.5061, label: 'Trafoi' },
     end: { lat: 46.5287, lon: 10.4531, label: 'Passo dello Stelvio' },
+  },
+  {
+    id: 'hakone-turnpike',
+    name: 'Hakone Turnpike',
+    region: 'JP',
+    start: { lat: 35.2392, lon: 139.1246, label: 'Odawara' },
+    end: { lat: 35.1846, lon: 139.0487, label: 'Daikanzan' },
+  },
+  {
+    id: 'tail-of-the-dragon',
+    name: 'Tail of the Dragon',
+    region: 'US',
+    start: { lat: 35.4673, lon: -83.9195, label: 'Deals Gap' },
+    end: { lat: 35.5349, lon: -84.0005, label: 'Tabcat Bridge' },
   },
 ];
 
 /**
- * Autocomplete place search via Photon (fast, Czech-friendly) with Nominatim fallback.
+ * Worldwide autocomplete place search via Photon with Nominatim fallback.
  */
 export async function searchPlaces(query) {
   const q = query.trim();
   if (q.length < 2) return [];
 
   try {
-    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5&lat=49.8&lon=15.5`;
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5`;
     const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
     if (res.ok) {
       const data = await res.json();
