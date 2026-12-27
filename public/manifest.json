@@ -1,0 +1,16 @@
+{
+  "name": "WTQ Rally",
+  "short_name": "WTQ Rally",
+  "description": "Minimalist 3D Rally Pacenotes & Navigation",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0D10",
+  "theme_color": "#0B0D10",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
