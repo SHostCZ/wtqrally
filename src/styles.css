@@ -43,9 +43,13 @@ body,
 
 /* ================= FULL-BLEED 3D MAP ================= */
 
-.map-container {
-  position: fixed;
-  inset: 0;
+#map-container.map-container {
+  position: fixed !important;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
   z-index: 1;
   background: #0b0d10;
 }
