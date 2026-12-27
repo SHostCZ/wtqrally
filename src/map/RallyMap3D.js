@@ -192,7 +192,7 @@ class Car3DLayer {
     const merc = maplibregl.MercatorCoordinate.fromLngLat([this.lng, this.lat], 0);
     const meterScale = merc.meterInMercatorCoordinateUnits();
     const zoom = this.map.getZoom();
-    const visualBoost = Math.max(1.25, Math.pow(2, 16.4 - zoom) * 0.95);
+    const visualBoost = Math.max(2.2, Math.pow(2, 16.6 - zoom) * 1.45);
     const s = meterScale * visualBoost;
 
     const rotZ = new THREE.Matrix4().makeRotationZ((-this.bearingDeg * Math.PI) / 180);
@@ -378,27 +378,24 @@ export class RallyMap3D {
 
     if (follow) {
       const h = this.containerEl.clientHeight || 700;
-      this.map.easeTo({
+      this.map.jumpTo({
         center: [lon, lat],
         bearing: bearingDeg,
         pitch: this.is3DTilt ? 62 : 0,
-        zoom: Math.max(this.map.getZoom(), zoom - 1.2) > zoom + 1.5 ? this.map.getZoom() : zoom,
+        zoom,
         padding: { top: 40, bottom: Math.round(h * 0.34), left: 0, right: 0 },
-        duration: 380,
-        easing: (t) => t,
       });
     }
   }
 
   snapNavigationCamera({ lon, lat, bearingDeg, zoom = 16.2 }) {
     const h = this.containerEl.clientHeight || 700;
-    this.map.flyTo({
+    this.map.jumpTo({
       center: [lon, lat],
       bearing: bearingDeg,
       pitch: this.is3DTilt ? 62 : 0,
       zoom,
       padding: { top: 40, bottom: Math.round(h * 0.34), left: 0, right: 0 },
-      duration: 750,
     });
   }
 
