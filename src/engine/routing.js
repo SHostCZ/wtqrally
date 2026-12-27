@@ -95,11 +95,12 @@ export async function searchPlaces(query) {
 }
 
 /**
- * Fetch real road polyline from OSRM between start and end coordinates.
+ * Fetch real road/bike polyline from OSRM between start and end coordinates.
  */
-async function fetchOsrmGeometry(start, end) {
+async function fetchOsrmGeometry(start, end, profile = 'driving') {
+  const mode = profile === 'cycling' ? 'cycling' : 'driving';
   const coords = `${start.lon.toFixed(6)},${start.lat.toFixed(6)};${end.lon.toFixed(6)},${end.lat.toFixed(6)}`;
-  const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=false`;
+  const url = `https://router.project-osrm.org/route/v1/${mode}/${coords}?overview=full&geometries=geojson&steps=false`;
   const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
   const data = await res.json();
@@ -107,12 +108,14 @@ async function fetchOsrmGeometry(start, end) {
   if (!route?.geometry?.coordinates?.length) {
     throw new Error('No road route found.');
   }
-  return route.geometry.coordinates.map(([lon, lat]) => ({ lat, lon }));
+  return {
+    points: route.geometry.coordinates.map(([lon, lat]) => ({ lat, lon })),
+    durationSec: route.duration || 0,
+  };
 }
 
 /**
- * Enrich route points with smooth topographic elevation relief for 3D depth
- * (avoids external rate-limited elevation APIs for instant, zero-error loading).
+ * Enrich route points with smooth topographic elevation relief.
  */
 function enrichElevation(points) {
   if (points.length < 2) return points;
@@ -129,8 +132,7 @@ function enrichElevation(points) {
 }
 
 /**
- * Generate a rich, authentic twisty mountain stage procedurally if offline / OSRM unavailable.
- * Guarantees hairpins, fast sweepers, S-bends, and straights just like a real rally stage.
+ * Generate a rich fallback mountain stage only if offline / OSRM unavailable.
  */
 function generateFallbackMountainStage(start, end) {
   const pts = [];
@@ -140,35 +142,33 @@ function generateFallbackMountainStage(start, end) {
   const dLat = (end?.lat ?? 50.1538) - lat0;
   const dLon = (end?.lon ?? 17.1631) - lon0;
 
-  // Build an authentic rally stage progression with switchbacks and flowing bends
   let x = 0;
   let z = 0;
   let heading = Math.atan2(dLon * 0.65, dLat);
   let ele = 420;
 
-  // Scripted curvature profile (rad per 25m step) for a genuine mountain pass
   const segments = [
-    { len: 14, k: 0.0, slope: 1.2 },     // Opening straight
-    { len: 10, k: 0.14, slope: 1.8 },    // R4 opens
+    { len: 14, k: 0.0, slope: 1.2 },
+    { len: 10, k: 0.14, slope: 1.8 },
     { len: 8, k: 0.06, slope: 1.6 },
-    { len: 9, k: -0.15, slope: 2.0 },    // L4+ into 6
+    { len: 9, k: -0.15, slope: 2.0 },
     { len: 7, k: -0.05, slope: 1.5 },
-    { len: 12, k: 0.0, slope: 1.0 },     // 150m straight
-    { len: 11, k: 0.25, slope: 2.5 },    // R2+
-    { len: 10, k: -0.27, slope: 2.8 },   // L2-
-    { len: 9, k: 0.18, slope: 2.2 },     // R3
-    { len: 10, k: -0.20, slope: 2.1 },   // L3-
-    { len: 16, k: 0.02, slope: 1.1 },    // Fast section
-    { len: 14, k: 0.24, slope: 3.0 },    // Hairpin right
+    { len: 12, k: 0.0, slope: 1.0 },
+    { len: 11, k: 0.25, slope: 2.5 },
+    { len: 10, k: -0.27, slope: 2.8 },
+    { len: 9, k: 0.18, slope: 2.2 },
+    { len: 10, k: -0.20, slope: 2.1 },
+    { len: 16, k: 0.02, slope: 1.1 },
+    { len: 14, k: 0.24, slope: 3.0 },
     { len: 12, k: 0.0, slope: 1.5 },
-    { len: 14, k: -0.25, slope: 3.0 },   // Hairpin left
-    { len: 10, k: 0.12, slope: 1.8 },    // R4
-    { len: 10, k: -0.08, slope: 1.2 },   // L5
-    { len: 12, k: 0.16, slope: 0.8 },    // R3+
-    { len: 14, k: -0.11, slope: -0.6 },  // Crest into L4
-    { len: 16, k: 0.05, slope: -1.4 },   // Fast R6 downhill
-    { len: 12, k: -0.19, slope: -1.8 },  // L3 tightens
-    { len: 16, k: 0.0, slope: -0.8 },    // Finish straight
+    { len: 14, k: -0.25, slope: 3.0 },
+    { len: 10, k: 0.12, slope: 1.8 },
+    { len: 10, k: -0.08, slope: 1.2 },
+    { len: 12, k: 0.16, slope: 0.8 },
+    { len: 14, k: -0.11, slope: -0.6 },
+    { len: 16, k: 0.05, slope: -1.4 },
+    { len: 12, k: -0.19, slope: -1.8 },
+    { len: 16, k: 0.0, slope: -0.8 },
   ];
 
   const stepM = 24;
@@ -192,23 +192,25 @@ function generateFallbackMountainStage(start, end) {
 }
 
 /**
- * Fetch a complete real-world route with elevation between start & end.
- * Automatically falls back to procedural mountain stage if network/OSRM fails.
+ * Fetch a complete real-world route between start & end (driving or cycling).
  */
-export async function fetchRoadRoute(start, end) {
+export async function fetchRoadRoute(start, end, profile = 'driving') {
   let rawPoints;
+  let durationSec = 0;
   let isFallback = false;
 
   try {
-    rawPoints = await fetchOsrmGeometry(start, end);
-    rawPoints = await enrichElevation(rawPoints);
+    const res = await fetchOsrmGeometry(start, end, profile);
+    rawPoints = enrichElevation(res.points);
+    durationSec = res.durationSec;
   } catch (err) {
-    console.warn('OSRM routing unavailable, using fallback rally stage:', err.message);
+    console.warn('OSRM routing unavailable, using fallback route:', err.message);
     rawPoints = generateFallbackMountainStage(start, end);
+    durationSec = Math.round(rawPoints.length * 1.8);
     isFallback = true;
   }
 
-  return { rawPoints, isFallback };
+  return { rawPoints, durationSec, isFallback };
 }
 
 /**
