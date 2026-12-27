@@ -57,12 +57,20 @@ export class RallyScene {
     this.scene.background = new THREE.Color(0x0b0d10);
     this.scene.fog = new THREE.FogExp2(0x0b0d10, 0.00095);
 
-    const aspect = Math.max(1, this.container.clientWidth) / Math.max(1, this.container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(48, aspect, 0.5, 4200);
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera = new THREE.PerspectiveCamera(46, w / h, 0.5, 4200);
+    this._applyCameraOffset(w, h);
     this.camera.position.copy(this.camPos);
 
     this.routeGroup = new THREE.Group();
     this.scene.add(this.routeGroup);
+  }
+
+  _applyCameraOffset(w, h) {
+    // Shift optical center upward by ~18% so the 3D car & road sit cleanly above the bottom pacenote sheet
+    const yOffset = Math.round(h * 0.18);
+    this.camera.setViewOffset(w, h, 0, yOffset, w, h);
   }
 
   _initLights() {
@@ -558,9 +566,9 @@ export class RallyScene {
     let desiredTarget;
 
     if (this.cameraMode === 'chase') {
-      const distBack = 16.5 * this.zoomFactor;
-      const height = 8.2 * this.zoomFactor;
-      const lookAhead = 28 * this.zoomFactor;
+      const distBack = 14.5 * this.zoomFactor;
+      const height = 6.2 * this.zoomFactor;
+      const lookAhead = 18 * this.zoomFactor;
 
       desiredPos = new THREE.Vector3(
         state.x - fwdX * distBack,
@@ -569,14 +577,14 @@ export class RallyScene {
       );
       desiredTarget = new THREE.Vector3(
         state.x + fwdX * lookAhead,
-        state.y + 1.8,
+        state.y + 1.4,
         state.z + fwdZ * lookAhead
       );
     } else {
       // 'map' mode — angled 3D perspective looking far down the upcoming corners (like IMG_6624.png)
-      const distBack = 68 * this.zoomFactor;
-      const height = 105 * this.zoomFactor;
-      const lookAhead = 110 * this.zoomFactor;
+      const distBack = 58 * this.zoomFactor;
+      const height = 98 * this.zoomFactor;
+      const lookAhead = 95 * this.zoomFactor;
 
       desiredPos = new THREE.Vector3(
         state.x - fwdX * distBack,
@@ -658,6 +666,7 @@ export class RallyScene {
       const w = Math.max(1, this.container.clientWidth);
       const h = Math.max(1, this.container.clientHeight);
       this.camera.aspect = w / h;
+      this._applyCameraOffset(w, h);
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
     };

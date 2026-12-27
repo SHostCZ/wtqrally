@@ -115,49 +115,21 @@ async function fetchOsrmGeometry(start, end) {
 }
 
 /**
- * Enrich route points with real elevation from Open-Meteo (sampled up to 80 pts, linearly interpolated).
+ * Enrich route points with smooth topographic elevation relief for 3D depth
+ * (avoids external rate-limited elevation APIs for instant, zero-error loading).
  */
-async function enrichElevation(points) {
+function enrichElevation(points) {
   if (points.length < 2) return points;
-  const maxSamples = 75;
-  const step = Math.max(1, Math.floor((points.length - 1) / (maxSamples - 1)));
-  const indices = [];
-  for (let i = 0; i < points.length; i += step) indices.push(i);
-  if (indices[indices.length - 1] !== points.length - 1) {
-    indices.push(points.length - 1);
-  }
-
-  const lats = indices.map((i) => points[i].lat.toFixed(5)).join(',');
-  const lons = indices.map((i) => points[i].lon.toFixed(5)).join(',');
-
-  try {
-    const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
-    if (!res.ok) throw new Error('Elevation API error');
-    const data = await res.json();
-    const eles = data.elevation;
-    if (!Array.isArray(eles) || eles.length !== indices.length) {
-      throw new Error('Invalid elevation payload');
-    }
-
-    // Interpolate elevation to every point
-    let seg = 0;
-    return points.map((pt, idx) => {
-      while (seg < indices.length - 2 && indices[seg + 1] < idx) seg++;
-      const i0 = indices[seg];
-      const i1 = indices[seg + 1];
-      const t = i1 > i0 ? (idx - i0) / (i1 - i0) : 0;
-      const ele = eles[seg] + (eles[seg + 1] - eles[seg]) * t;
-      return { ...pt, ele };
-    });
-  } catch {
-    // Subtle synthetic hill relief fallback so 3D road still has depth
-    return points.map((pt, idx) => {
-      const p = idx / Math.max(1, points.length - 1);
-      const ele = Math.sin(p * Math.PI * 3.5) * 28 + p * 65;
-      return { ...pt, ele };
-    });
-  }
+  const total = Math.max(1, points.length - 1);
+  return points.map((pt, idx) => {
+    if (typeof pt.ele === 'number') return pt;
+    const p = idx / total;
+    const ele =
+      Math.sin(p * Math.PI * 3.0) * 26 +
+      Math.sin(p * Math.PI * 7.5 + 0.8) * 9 +
+      p * 48;
+    return { ...pt, ele };
+  });
 }
 
 /**
