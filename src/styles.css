@@ -121,6 +121,10 @@ body,
   font-family: var(--font-ui) !important;
 }
 
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(86%) contrast(96%) saturate(28%);
+}
+
 .leaflet-control-attribution {
   background: rgba(11, 13, 16, 0.55) !important;
   color: rgba(255, 255, 255, 0.35) !important;
@@ -168,7 +172,7 @@ body,
   left: 14px;
   right: 14px;
   z-index: 1000;
-  max-width: 520px;
+  max-width: 600px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;

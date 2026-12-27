@@ -32,10 +32,9 @@ export class WorldMapPicker {
 
     this.map.attributionControl.setPrefix('');
 
-    // Matte dark tiles worldwide (CartoDB Dark Matter)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '© OpenStreetMap · CARTO',
-      subdomains: 'abcd',
+    // Keyless worldwide OpenStreetMap tiles (styled matte dark via CSS filter on .leaflet-tile-pane)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap',
       maxZoom: 19,
     }).addTo(this.map);
 
