@@ -17,9 +17,9 @@ const DARK_RALLY_STYLE = {
       attribution: '© OpenStreetMap',
       maxzoom: 19,
     },
-    openmaptiles: {
-      type: 'vector',
-      url: 'https://tiles.openfreemap.org/planet',
+    'rally-route': {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
     },
   },
   layers: [
@@ -33,25 +33,31 @@ const DARK_RALLY_STYLE = {
       type: 'raster',
       source: 'osm-raster',
       paint: {
-        'raster-saturation': -0.88,
+        'raster-saturation': -0.9,
         'raster-brightness-min': 0.0,
-        'raster-brightness-max': 0.34,
-        'raster-contrast': 0.22,
+        'raster-brightness-max': 0.24,
+        'raster-contrast': 0.28,
         'raster-hue-rotate': 180,
       },
     },
-    // 3D extruded buildings for genuine 3D map depth when tilted
     {
-      id: 'buildings-3d',
-      type: 'fill-extrusion',
-      source: 'openmaptiles',
-      'source-layer': 'building',
-      minzoom: 14,
+      id: 'rally-route-casing',
+      type: 'line',
+      source: 'rally-route',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'fill-extrusion-color': '#18202c',
-        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
-        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.72,
+        'line-color': '#080a0d',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 8, 6, 14, 13, 18, 22],
+      },
+    },
+    {
+      id: 'rally-route-color',
+      type: 'line',
+      source: 'rally-route',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 8, 4, 14, 8.5, 18, 14],
       },
     },
   ],
@@ -174,19 +180,22 @@ class Car3DLayer {
     this.map?.triggerRepaint();
   }
 
-  render(gl, matrix) {
+  render(gl, args) {
     if (!this.visible) return;
+
+    const rawMatrix =
+      Array.isArray(args) || ArrayBuffer.isView(args)
+        ? args
+        : args?.defaultProjectionData?.mainMatrix;
+    if (!rawMatrix) return;
 
     const merc = maplibregl.MercatorCoordinate.fromLngLat([this.lng, this.lat], 0);
     const meterScale = merc.meterInMercatorCoordinateUnits();
-    // Scale car slightly at lower zooms so it remains crisp and readable on mobile
     const zoom = this.map.getZoom();
-    const visualBoost = Math.max(1.15, Math.pow(2, 16.4 - zoom) * 0.9);
+    const visualBoost = Math.max(1.25, Math.pow(2, 16.4 - zoom) * 0.95);
     const s = meterScale * visualBoost;
 
-    // Bearing: 0 = North (+Y in our car mesh, -Y in Mercator), clockwise positive
     const rotZ = new THREE.Matrix4().makeRotationZ((-this.bearingDeg * Math.PI) / 180);
-    // Flip Y so +Y in car mesh points North (-Y in Mercator)
     const flipY = new THREE.Matrix4().makeScale(1, -1, 1);
 
     const modelMatrix = new THREE.Matrix4()
@@ -196,7 +205,7 @@ class Car3DLayer {
       .multiply(rotZ);
 
     this.camera.projectionMatrix = new THREE.Matrix4()
-      .fromArray(matrix)
+      .fromArray(rawMatrix)
       .multiply(modelMatrix);
 
     this.renderer.resetState();
@@ -237,8 +246,9 @@ export class RallyMap3D {
     this.map.on('style.load', () => {
       if (this.ready) return;
       this.ready = true;
-      this._initRouteLayers();
-      this.map.addLayer(this.carLayer);
+      if (!this.map.getLayer(this.carLayer.id)) {
+        this.map.addLayer(this.carLayer);
+      }
       if (this.pendingRoute) {
         this.setRoute(this.pendingRoute);
         this.pendingRoute = null;
@@ -251,37 +261,6 @@ export class RallyMap3D {
 
     this.map.on('dragstart', () => {
       this.onUserDrag?.();
-    });
-  }
-
-  _initRouteLayers() {
-    this.map.addSource('rally-route', {
-      type: 'geojson',
-      data: { type: 'FeatureCollection', features: [] },
-    });
-
-    // Dark outer casing for razor-sharp contrast against roads
-    this.map.addLayer({
-      id: 'rally-route-casing',
-      type: 'line',
-      source: 'rally-route',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#080a0d',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7, 15, 13, 18, 22],
-      },
-    });
-
-    // Vivid color-coded curvature line (IMG_6624.png palette)
-    this.map.addLayer({
-      id: 'rally-route-color',
-      type: 'line',
-      source: 'rally-route',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': ['get', 'color'],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 4.5, 15, 8.5, 18, 14],
-      },
     });
   }
 
