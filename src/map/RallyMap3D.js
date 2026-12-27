@@ -9,8 +9,14 @@ import * as THREE from 'three';
 const DARK_RALLY_STYLE = {
   version: 8,
   name: 'WTQ Rally Dark 3D',
-  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
   sources: {
+    'osm-raster': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '© OpenStreetMap',
+      maxzoom: 19,
+    },
     openmaptiles: {
       type: 'vector',
       url: 'https://tiles.openfreemap.org/planet',
@@ -23,77 +29,18 @@ const DARK_RALLY_STYLE = {
       paint: { 'background-color': '#0b0d10' },
     },
     {
-      id: 'landuse-park',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'landcover',
-      filter: ['in', 'class', 'wood', 'grass', 'park'],
-      paint: { 'fill-color': '#0e1312', 'fill-opacity': 0.7 },
-    },
-    {
-      id: 'water',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'water',
-      paint: { 'fill-color': '#0d1522' },
-    },
-    {
-      id: 'waterway',
-      type: 'line',
-      source: 'openmaptiles',
-      'source-layer': 'waterway',
-      paint: { 'line-color': '#101c2e', 'line-width': 1.2 },
-    },
-    // Subtle dashed paths & trails (exact look of IMG_6624.png)
-    {
-      id: 'road-path',
-      type: 'line',
-      source: 'openmaptiles',
-      'source-layer': 'transportation',
-      filter: ['in', 'class', 'path', 'track'],
+      id: 'osm-dark-base',
+      type: 'raster',
+      source: 'osm-raster',
       paint: {
-        'line-color': '#232a36',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.7, 16, 2.0],
-        'line-dasharray': [2.5, 2.5],
+        'raster-saturation': -0.88,
+        'raster-brightness-min': 0.0,
+        'raster-brightness-max': 0.34,
+        'raster-contrast': 0.22,
+        'raster-hue-rotate': 180,
       },
     },
-    {
-      id: 'road-minor',
-      type: 'line',
-      source: 'openmaptiles',
-      'source-layer': 'transportation',
-      filter: ['in', 'class', 'minor', 'service', 'tertiary'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#1d232e',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 14, 3.2, 18, 10],
-      },
-    },
-    {
-      id: 'road-secondary',
-      type: 'line',
-      source: 'openmaptiles',
-      'source-layer': 'transportation',
-      filter: ['in', 'class', 'secondary', 'primary'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#283140',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.0, 13, 4.0, 18, 14],
-      },
-    },
-    {
-      id: 'road-motorway',
-      type: 'line',
-      source: 'openmaptiles',
-      'source-layer': 'transportation',
-      filter: ['in', 'class', 'motorway', 'trunk'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#323e52',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.0, 12, 4.5, 18, 16],
-      },
-    },
-    // 3D extruded buildings for genuine 3D map depth
+    // 3D extruded buildings for genuine 3D map depth when tilted
     {
       id: 'buildings-3d',
       type: 'fill-extrusion',
@@ -101,45 +48,10 @@ const DARK_RALLY_STYLE = {
       'source-layer': 'building',
       minzoom: 14,
       paint: {
-        'fill-extrusion-color': '#141922',
-        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+        'fill-extrusion-color': '#18202c',
+        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.78,
-      },
-    },
-    {
-      id: 'road-labels',
-      type: 'symbol',
-      source: 'openmaptiles',
-      'source-layer': 'transportation_name',
-      minzoom: 13,
-      layout: {
-        'symbol-placement': 'line',
-        'text-field': ['coalesce', ['get', 'name:latin'], ['get', 'name']],
-        'text-font': ['Noto Sans Regular'],
-        'text-size': 11,
-      },
-      paint: {
-        'text-color': '#5f6c80',
-        'text-halo-color': '#0b0d10',
-        'text-halo-width': 1.2,
-      },
-    },
-    {
-      id: 'place-labels',
-      type: 'symbol',
-      source: 'openmaptiles',
-      'source-layer': 'place',
-      filter: ['in', 'class', 'city', 'town', 'village'],
-      layout: {
-        'text-field': ['coalesce', ['get', 'name:latin'], ['get', 'name']],
-        'text-font': ['Noto Sans Bold'],
-        'text-size': ['interpolate', ['linear'], ['zoom'], 5, 10, 12, 14],
-      },
-      paint: {
-        'text-color': '#7c8aa0',
-        'text-halo-color': '#0b0d10',
-        'text-halo-width': 1.5,
+        'fill-extrusion-opacity': 0.72,
       },
     },
   ],
@@ -322,7 +234,8 @@ export class RallyMap3D {
 
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
 
-    this.map.on('load', () => {
+    this.map.on('style.load', () => {
+      if (this.ready) return;
       this.ready = true;
       this._initRouteLayers();
       this.map.addLayer(this.carLayer);
