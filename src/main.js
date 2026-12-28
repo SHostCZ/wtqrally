@@ -1,7 +1,6 @@
 import './styles.css';
 import {
   buildRallyRoute,
-  sampleRouteAtDistance,
   roundRallyDistance,
   projectLatLon,
   haversineMeters,
@@ -11,12 +10,13 @@ import { CoDriver } from './engine/codriver.js';
 import { RallyMap3D } from './map/RallyMap3D.js';
 
 /**
- * WTQ Rally — Live GPS 3D Rally Navigation (Car & Bike, Worldwide)
+ * WTQ Rally — Real GPS Rally Navigation Web App (iPhone / Mobile First)
  *
- * - Start is ALWAYS the user's live GPS location.
- * - Tap anywhere on the 3D map or search any destination worldwide.
- * - Live GPS tracking with heading-up 3D map, 3D car, off-route auto-reroute,
- *   Wake Lock, voice co-driver, and Prev | HUGE NOW | Next pacenotes HUD.
+ * 1. Requests your live GPS location (Start is always your GPS position).
+ * 2. Pick any destination worldwide on a clean 2D map (tap or search).
+ * 3. Tap "Spustit navigaci" -> smoothly switches into 3D tilted navigation
+ *    with color-coded corners (green gentle -> red tight), 3D car, live speed,
+ *    Pause/Resume, voice co-driver, and Prev | HUGE NOW | Next rally pacenotes.
  */
 
 const dom = {
@@ -35,11 +35,13 @@ const dom = {
   mapInstruction: document.getElementById('map-instruction'),
   mapRouteStats: document.getElementById('map-route-stats'),
   mapClearBtn: document.getElementById('map-clear-btn'),
-  routeActionRow: document.getElementById('route-action-row'),
+  gpsPromptBtn: document.getElementById('gps-prompt-btn'),
   startNavBtn: document.getElementById('start-nav-btn'),
-  previewNavBtn: document.getElementById('preview-nav-btn'),
 
   closeNavBtn: document.getElementById('close-nav-btn'),
+  pauseNavBtn: document.getElementById('pause-nav-btn'),
+  pauseIcon: document.getElementById('pause-icon'),
+  resumeIcon: document.getElementById('resume-icon'),
   statusDot: document.getElementById('status-dot'),
   statusText: document.getElementById('status-text'),
   tiltToggleBtn: document.getElementById('tilt-toggle-btn'),
@@ -69,19 +71,19 @@ const dom = {
 };
 
 const state = {
-  // Always live GPS when available (fallback to map center only if GPS unavailable on desktop)
-  gpsPos: null,       // { lat, lon, heading, speedMs, accuracy }
+  gpsPos: null,
   gpsLocked: false,
+  gpsWatchId: null,
   hasCenteredOnGps: false,
 
-  destination: null,  // { lat, lon, label }
-  profile: 'driving', // 'driving' | 'cycling'
+  destination: null,
+  profile: 'driving',
   route: null,
   routeDurationSec: 0,
   routeRequestSeq: 0,
 
   inNav: false,
-  isPreviewMode: false,
+  isPaused: false,
   followCamera: true,
   isRerouting: false,
   lastRerouteTs: 0,
@@ -104,11 +106,7 @@ function escapeHtml(str) {
 }
 
 function headingRadToBearingDeg(rad) {
-  // pacenotes.js heading = atan2(dx, dz) where +X=East, -Z=North
-  // North = PI, East = PI/2, South = 0, West = -PI/2
-  // MapLibre bearing: 0=North, 90=East, 180=South, 270=West
-  const deg = (180 - (rad * 180) / Math.PI + 360) % 360;
-  return deg;
+  return (180 - (rad * 180) / Math.PI + 360) % 360;
 }
 
 function formatDuration(sec) {
@@ -119,7 +117,7 @@ function formatDuration(sec) {
   return `${h} h ${m} min`;
 }
 
-/* ================= 3D VECTOR MAP INIT ================= */
+/* ================= UNIFIED MAP (2D PICKER -> 3D NAVIGATION) ================= */
 
 const map3D = new RallyMap3D(dom.mapContainer, {
   onMapTap: (lat, lon) => {
@@ -134,22 +132,25 @@ const map3D = new RallyMap3D(dom.mapContainer, {
   },
 });
 
-/* ================= LIVE GPS TRACKING (ALWAYS-ON START) ================= */
+/* ================= LIVE GPS TRACKING (START = ALWAYS YOUR GPS) ================= */
 
 function startContinuousGps() {
   if (!navigator.geolocation) {
-    dom.mapRouteStats.textContent = 'GPS není v prohlížeči podporována';
+    dom.mapRouteStats.textContent = 'GPS není v tomto prohlížeči podporována';
     return;
   }
 
-  navigator.geolocation.watchPosition(
+  if (state.gpsWatchId !== null) {
+    navigator.geolocation.clearWatch(state.gpsWatchId);
+  }
+
+  state.gpsWatchId = navigator.geolocation.watchPosition(
     (pos) => {
       const lat = pos.coords.latitude;
       const lon = pos.coords.longitude;
       const speedMs = Math.max(0, pos.coords.speed || 0);
       const gpsHeading = Number.isFinite(pos.coords.heading) ? pos.coords.heading : null;
 
-      // Estimate bearing from movement if device doesn't report compass heading
       let bearingDeg = state.currentBearingDeg;
       if (gpsHeading !== null && speedMs > 0.6) {
         bearingDeg = gpsHeading;
@@ -165,6 +166,7 @@ function startContinuousGps() {
         }
       }
 
+      const wasLocked = state.gpsLocked;
       state.gpsPos = {
         lat,
         lon,
@@ -175,24 +177,32 @@ function startContinuousGps() {
       };
       state.gpsLocked = true;
       dom.gpsBadgeDot.classList.add('locked');
+      dom.gpsPromptBtn.classList.add('hidden');
 
       if (!state.hasCenteredOnGps) {
         state.hasCenteredOnGps = true;
-        map3D.flyTo(lat, lon, 14.5);
+        map3D.flyTo2D(lat, lon, 14.5);
         if (!state.destination) {
           dom.mapRouteStats.textContent = 'GPS aktivní · start je tvoje poloha';
         }
       }
 
+      if (!wasLocked && state.destination && !state.inNav) {
+        recalculateRoute(true);
+      }
+
       if (!state.inNav) {
         map3D.carLayer.setPose(lon, lat, bearingDeg, false);
-      } else if (!state.isPreviewMode) {
+      } else if (!state.isPaused) {
         handleLiveGpsNavUpdate(state.gpsPos);
       }
     },
     () => {
-      if (!state.gpsLocked && !state.destination) {
-        dom.mapRouteStats.textContent = 'Povol GPS pro automatický start z tvé polohy';
+      if (!state.gpsLocked) {
+        dom.gpsPromptBtn.classList.remove('hidden');
+        if (!state.destination) {
+          dom.mapRouteStats.textContent = 'Povol GPS, aby start byl vždy tvoje poloha';
+        }
       }
     },
     { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
@@ -207,7 +217,6 @@ function getEffectiveStart() {
   if (state.gpsPos) {
     return { lat: state.gpsPos.lat, lon: state.gpsPos.lon, label: 'Moje poloha' };
   }
-  // Fallback if user opens on desktop without GPS permission: use current map center
   const c = map3D.map.getCenter();
   return { lat: c.lat, lon: c.lng, label: 'Start' };
 }
@@ -225,7 +234,7 @@ async function recalculateRoute(fitBounds = true) {
 
   if (!state.inNav) {
     dom.mapInstruction.textContent = 'Počítám trasu a pacenotes…';
-    dom.routeActionRow.classList.remove('hidden');
+    dom.startNavBtn.classList.remove('hidden');
     dom.startNavBtn.classList.add('loading');
   } else {
     state.isRerouting = true;
@@ -268,7 +277,7 @@ async function recalculateRoute(fitBounds = true) {
     if (reqId !== state.routeRequestSeq) return;
     if (!state.inNav) {
       dom.mapInstruction.textContent = 'Nepodařilo se najít trasu — klepni jinam na silnici.';
-      dom.routeActionRow.classList.add('hidden');
+      dom.startNavBtn.classList.add('hidden');
     }
     state.isRerouting = false;
     dom.statusDot.classList.remove('rerouting');
@@ -304,7 +313,6 @@ function handleLiveGpsNavUpdate(gps) {
   state.currentDist = bestDist;
   state.currentSpeedMs = gps.speedMs;
 
-  // Use route tangent bearing when stationary so camera points down the road
   const sample = route.samples[bestIdx];
   const roadBearing = headingRadToBearingDeg(sample.heading);
   const bearingDeg = gps.speedMs > 1.2 ? gps.bearingDeg : roadBearing;
@@ -316,13 +324,12 @@ function handleLiveGpsNavUpdate(gps) {
     bearingDeg,
     isBraking: false,
     follow: state.followCamera,
-    zoom: state.profile === 'cycling' ? 16.8 : 16.2,
+    zoom: state.profile === 'cycling' ? 16.8 : 16.4,
   });
 
   updateNavHud();
   coDriver.update(route, state.currentDist, Math.max(gps.speedMs, state.profile === 'cycling' ? 5.5 : 10));
 
-  // Auto-reroute if drifted > 75m off the route (max once every 10s)
   const now = Date.now();
   if (offRouteDistM > 75 && !state.isRerouting && now - state.lastRerouteTs > 10000) {
     state.lastRerouteTs = now;
@@ -330,7 +337,7 @@ function handleLiveGpsNavUpdate(gps) {
   }
 }
 
-/* ================= ENTER / EXIT NAVIGATION ================= */
+/* ================= ENTER / PAUSE / EXIT NAVIGATION ================= */
 
 async function requestWakeLock() {
   try {
@@ -347,14 +354,24 @@ function releaseWakeLock() {
   state.wakeLock = null;
 }
 
-function enterNavigation({ preview = false } = {}) {
+function updatePauseUI() {
+  dom.pauseIcon.classList.toggle('hidden', state.isPaused);
+  dom.resumeIcon.classList.toggle('hidden', !state.isPaused);
+  dom.pauseNavBtn.classList.toggle('paused', state.isPaused);
+  dom.statusDot.classList.toggle('rerouting', state.isPaused || state.isRerouting);
+}
+
+function enterNavigation() {
   if (!state.route) return;
 
+  // Unlock Web Speech API on iPhone Safari inside user click handler
+  coDriver.unlock();
+
   state.inNav = true;
-  state.isPreviewMode = preview;
+  state.isPaused = false;
   state.followCamera = true;
   state.currentDist = 0;
-  state.currentSpeedMs = 0;
+  state.currentSpeedMs = state.gpsPos?.speedMs || 0;
   state.activeNoteId = -1;
 
   coDriver.reset();
@@ -364,6 +381,7 @@ function enterNavigation({ preview = false } = {}) {
   dom.recenterBtn.classList.add('active');
   dom.tiltToggleBtn.classList.add('active');
   dom.tiltToggleLabel.textContent = '3D';
+  updatePauseUI();
   map3D.set3DTilt(true);
 
   requestWakeLock();
@@ -372,23 +390,40 @@ function enterNavigation({ preview = false } = {}) {
   const initBearing = headingRadToBearingDeg(first.heading);
   state.currentBearingDeg = initBearing;
 
-  const initLat = !preview && state.gpsPos ? state.gpsPos.lat : first.lat;
-  const initLon = !preview && state.gpsPos ? state.gpsPos.lon : first.lon;
+  const initLat = state.gpsPos ? state.gpsPos.lat : first.lat;
+  const initLon = state.gpsPos ? state.gpsPos.lon : first.lon;
 
   map3D.carLayer.setPose(initLon, initLat, initBearing, false);
   map3D.snapNavigationCamera({
     lon: initLon,
     lat: initLat,
     bearingDeg: initBearing,
-    zoom: state.profile === 'cycling' ? 16.8 : 16.2,
+    zoom: state.profile === 'cycling' ? 16.8 : 16.4,
   });
 
   updateNavHud();
 }
 
+function togglePauseNavigation() {
+  state.isPaused = !state.isPaused;
+  updatePauseUI();
+  if (state.isPaused) {
+    coDriver.reset();
+    releaseWakeLock();
+    dom.statusText.textContent = 'Pozastaveno';
+  } else {
+    requestWakeLock();
+    if (state.gpsPos) {
+      handleLiveGpsNavUpdate(state.gpsPos);
+    } else {
+      updateNavHud();
+    }
+  }
+}
+
 function exitNavigation() {
   state.inNav = false;
-  state.isPreviewMode = false;
+  state.isPaused = false;
   coDriver.reset();
   releaseWakeLock();
 
@@ -399,6 +434,8 @@ function exitNavigation() {
 
   if (state.route) {
     map3D.setRoute(state.route, true);
+  } else {
+    map3D.enter2DPickerView();
   }
 }
 
@@ -435,15 +472,13 @@ function updateNavHud() {
   const { route } = state;
   if (!route) return;
 
-  const remainingM = Math.max(0, route.totalDistanceM - state.currentDist);
-  const remKm = remainingM / 1000;
-  const remText = remKm >= 1 ? `${remKm.toFixed(1)} km` : `${Math.round(remainingM)} m`;
-  const fracRem = route.totalDistanceM > 0 ? remainingM / route.totalDistanceM : 0;
-  const eta = formatDuration(state.routeDurationSec * fracRem);
-  const modeTag = state.isPreviewMode ? 'Náhled' : 'On route';
-
-  if (!state.isRerouting) {
-    dom.statusText.textContent = `${modeTag} · ${remText} · ${eta}`;
+  if (!state.isPaused && !state.isRerouting) {
+    const remainingM = Math.max(0, route.totalDistanceM - state.currentDist);
+    const remKm = remainingM / 1000;
+    const remText = remKm >= 1 ? `${remKm.toFixed(1)} km` : `${Math.round(remainingM)} m`;
+    const fracRem = route.totalDistanceM > 0 ? remainingM / route.totalDistanceM : 0;
+    const eta = formatDuration(state.routeDurationSec * fracRem);
+    dom.statusText.textContent = `On route · ${remText} · ${eta}`;
   }
 
   dom.speedValue.textContent = String(Math.round(state.currentSpeedMs * 3.6));
@@ -457,7 +492,6 @@ function updateNavHud() {
   const next1 = idx + 1 < notes.length ? notes[idx + 1] : null;
   const next2 = idx + 2 < notes.length ? notes[idx + 2] : null;
 
-  // Previous note (left)
   if (prev) {
     dom.prevCode.textContent = prev.code;
     dom.prevCode.style.color = prev.color;
@@ -466,7 +500,6 @@ function updateNavHud() {
     dom.prevCode.style.color = '#5c6675';
   }
 
-  // Current HUGE note (center)
   if (curr) {
     const distToCurr = Math.max(0, curr.startDist - state.currentDist);
     dom.nowLabel.textContent =
@@ -488,7 +521,6 @@ function updateNavHud() {
     dom.heroEvo.textContent = '';
   }
 
-  // Upcoming next1 & next2 (right)
   if (next1) {
     const d1 = Math.max(0, next1.startDist - state.currentDist);
     dom.next1Dist.textContent = `${roundRallyDistance(d1) || Math.round(d1)} m`;
@@ -540,7 +572,7 @@ function renderProjectedBadges() {
   dom.badgesLayer.innerHTML = html;
 }
 
-/* ================= UI EVENT WIRING ================= */
+/* ================= UI EVENTS ================= */
 
 let searchTimer = null;
 dom.mapSearchInput.addEventListener('input', () => {
@@ -590,10 +622,15 @@ dom.profileToggleBtn.addEventListener('click', () => {
 
 dom.locateGpsBtn.addEventListener('click', () => {
   if (state.gpsPos) {
-    map3D.flyTo(state.gpsPos.lat, state.gpsPos.lon, 15);
+    map3D.flyTo2D(state.gpsPos.lat, state.gpsPos.lon, 15);
   } else {
     startContinuousGps();
   }
+});
+
+dom.gpsPromptBtn.addEventListener('click', () => {
+  dom.mapRouteStats.textContent = 'Žádám o povolení GPS…';
+  startContinuousGps();
 });
 
 dom.mapZoomIn.addEventListener('click', () => map3D.zoomIn());
@@ -604,18 +641,18 @@ dom.mapClearBtn.addEventListener('click', () => {
   state.route = null;
   dom.mapSearchInput.value = '';
   dom.mapClearBtn.classList.add('hidden');
-  dom.routeActionRow.classList.add('hidden');
-  dom.mapInstruction.textContent = 'Klepni na mapu kam chceš jet';
+  dom.startNavBtn.classList.add('hidden');
+  dom.mapInstruction.textContent = 'Klepni na 2D mapu kam chceš jet';
   dom.mapRouteStats.textContent = state.gpsLocked
     ? 'GPS aktivní · start je tvoje poloha'
-    : 'Start: tvoje GPS poloha';
+    : 'Povol GPS, aby start byl vždy tvoje poloha';
   map3D.setPins(null, null);
   map3D.setRoute(null, false);
 });
 
-dom.startNavBtn.addEventListener('click', () => enterNavigation({ preview: false }));
-dom.previewNavBtn.addEventListener('click', () => enterNavigation({ preview: true }));
+dom.startNavBtn.addEventListener('click', enterNavigation);
 dom.closeNavBtn.addEventListener('click', exitNavigation);
+dom.pauseNavBtn.addEventListener('click', togglePauseNavigation);
 
 dom.tiltToggleBtn.addEventListener('click', () => {
   const next = !map3D.is3DTilt;
@@ -627,12 +664,12 @@ dom.tiltToggleBtn.addEventListener('click', () => {
 dom.recenterBtn.addEventListener('click', () => {
   state.followCamera = true;
   dom.recenterBtn.classList.add('active');
-  if (state.gpsPos && !state.isPreviewMode) {
+  if (state.gpsPos) {
     map3D.snapNavigationCamera({
       lon: state.gpsPos.lon,
       lat: state.gpsPos.lat,
       bearingDeg: state.currentBearingDeg,
-      zoom: state.profile === 'cycling' ? 16.8 : 16.2,
+      zoom: state.profile === 'cycling' ? 16.8 : 16.4,
     });
   }
 });
@@ -658,60 +695,11 @@ dom.langToggleBtn.addEventListener('click', () => {
   dom.langToggleBtn.textContent = next.toUpperCase();
 });
 
-/* ================= FRAME LOOP (BADGES + OPTIONAL ROUTE PREVIEW) ================= */
-
-let lastTs = performance.now();
-
-function tick(now) {
-  requestAnimationFrame(tick);
-  const dt = Math.min(0.05, (now - lastTs) / 1000);
-  lastTs = now;
-
+// Keep floating corner badges synced smoothly during map pan/zoom/tilt
+function badgeLoop() {
+  requestAnimationFrame(badgeLoop);
   if (state.inNav && state.route) {
-    if (state.isPreviewMode) {
-      const sample = sampleRouteAtDistance(state.route, state.currentDist);
-      const scale = state.profile === 'cycling' ? 0.35 : 0.85;
-      const targetMs = sample.targetSpeedMs * scale;
-      state.currentSpeedMs += (targetMs - state.currentSpeedMs) * Math.min(1, dt * 4);
-      state.currentDist += state.currentSpeedMs * dt;
-
-      if (state.currentDist >= state.route.totalDistanceM) {
-        state.currentDist = 0;
-        coDriver.reset();
-      }
-
-      const s = sampleRouteAtDistance(state.route, state.currentDist);
-      // Interpolate lat/lon along route
-      let lo = 0;
-      let hi = state.route.samples.length - 1;
-      while (lo < hi - 1) {
-        const mid = (lo + hi) >> 1;
-        if (state.route.samples[mid].dist <= state.currentDist) lo = mid;
-        else hi = mid;
-      }
-      const a = state.route.samples[lo];
-      const b = state.route.samples[hi];
-      const t = b.dist > a.dist ? (state.currentDist - a.dist) / (b.dist - a.dist) : 0;
-      const lat = a.lat + (b.lat - a.lat) * t;
-      const lon = a.lon + (b.lon - a.lon) * t;
-      const bearingDeg = headingRadToBearingDeg(s.heading);
-      state.currentBearingDeg = bearingDeg;
-
-      map3D.updateNavigationPose({
-        lon,
-        lat,
-        bearingDeg,
-        isBraking: s.isBraking,
-        follow: state.followCamera,
-        zoom: state.profile === 'cycling' ? 16.8 : 16.2,
-      });
-
-      updateNavHud();
-      coDriver.update(state.route, state.currentDist, state.currentSpeedMs);
-    }
-
     renderProjectedBadges();
   }
 }
-
-requestAnimationFrame(tick);
+requestAnimationFrame(badgeLoop);

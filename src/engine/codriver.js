@@ -31,6 +31,20 @@ export class CoDriver {
   }
 
   /**
+   * Must be called inside a user tap handler on iPhone Safari to unlock Web Speech API.
+   */
+  unlock() {
+    if (!this.supported) return;
+    try {
+      const silent = new SpeechSynthesisUtterance('');
+      silent.volume = 0;
+      window.speechSynthesis.speak(silent);
+    } catch {
+      // Ignore
+    }
+  }
+
+  /**
    * Call on every frame with current route distance and speed (m/s).
    * Announces the next corner ~3.2 seconds (or 65m–160m) before entry.
    */

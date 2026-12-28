@@ -9,12 +9,14 @@
     <meta name="theme-color" content="#0B0D10" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="WTQ Rally" />
     <title>WTQ Rally — 3D GPS Rally Navigace</title>
     <meta
       name="description"
-      content="Minimalistická 3D GPS navigace pro auto i kolo s reálnými rally pacenotes po celém světě."
+      content="Minimalistická GPS navigace pro iPhone s reálnými rally pacenotes: výběr na 2D mapě, navigace na 3D mapě s barevnými zatáčkami a rychloměrem."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -25,13 +27,13 @@
   </head>
   <body>
     <div id="app">
-      <!-- Single Unified Full-Bleed 3D Vector Map + 3D Car Layer -->
-      <div id="map-container" class="map-container" aria-label="3D GPS Mapa"></div>
+      <!-- Unified Full-Bleed Map (2D while picking destination -> 3D while navigating) -->
+      <div id="map-container" class="map-container" aria-label="Mapa navigace"></div>
 
-      <!-- Crisp Screen-Space Floating Corner Pacenote Badges over 3D Map -->
+      <!-- Floating Corner Pacenote Badges over 3D Navigation Map -->
       <div id="badges-layer" aria-hidden="true"></div>
 
-      <!-- ================= DESTINATION PICKER OVERLAY (IDLE / ROUTE PREVIEW) ================= -->
+      <!-- ================= 2D MAP DESTINATION PICKER ================= -->
       <div id="picker-ui" class="picker-ui">
         <div class="map-top-bar">
           <div class="map-search-shell">
@@ -43,16 +45,16 @@
               id="map-search-input"
               type="text"
               class="map-search-input"
-              placeholder="Kam jedeš? (adresa, město, klepni na mapu…)"
+              placeholder="Kam chceš jet? (adresa nebo klepni na mapu)"
               autocomplete="off"
-              aria-label="Hledat cíl kdekoli na světě"
+              aria-label="Hledat cíl cesty"
             />
             <button
               type="button"
               id="profile-toggle-btn"
               class="profile-pill-btn"
               title="Přepnout Auto / Kolo"
-              aria-label="Přepnout profil Auto nebo Kolo"
+              aria-label="Přepnout Auto nebo Kolo"
             >
               Auto
             </button>
@@ -60,8 +62,8 @@
               type="button"
               id="locate-gps-btn"
               class="map-icon-btn"
-              title="Vycentrovat na moji GPS polohu"
-              aria-label="Moje GPS poloha"
+              title="Moje GPS poloha"
+              aria-label="Vycentrovat na moji GPS polohu"
             >
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3" />
@@ -89,16 +91,16 @@
           </div>
         </div>
 
-        <!-- Bottom Route Action Dock -->
+        <!-- Bottom Route Dock -->
         <div class="map-bottom-dock">
           <div class="map-dock-card">
             <div class="map-dock-row">
               <div class="map-dock-info">
                 <div class="gps-status-row">
                   <span id="gps-badge-dot" class="gps-badge-dot"></span>
-                  <span id="map-instruction" class="map-instruction">Klepni na mapu kam chceš jet</span>
+                  <span id="map-instruction" class="map-instruction">Klepni na 2D mapu kam chceš jet</span>
                 </div>
-                <div id="map-route-stats" class="map-route-stats">Start: tvoje GPS poloha</div>
+                <div id="map-route-stats" class="map-route-stats">Zjišťuji tvoji GPS polohu…</div>
               </div>
               <button type="button" id="map-clear-btn" class="dock-mini-btn hidden" title="Zrušit cíl" aria-label="Zrušit cíl">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -107,28 +109,40 @@
               </button>
             </div>
 
-            <div id="route-action-row" class="route-action-row hidden">
-              <button type="button" id="start-nav-btn" class="primary-btn">
-                <span class="btn-label">Navigovat</span>
-                <span class="btn-spinner" aria-hidden="true"></span>
-              </button>
-              <button type="button" id="preview-nav-btn" class="secondary-btn" title="Rychlý náhled trasy v 3D">
-                Náhled
-              </button>
-            </div>
+            <!-- Shown when iPhone / browser needs a tap to grant GPS permission -->
+            <button type="button" id="gps-prompt-btn" class="gps-prompt-btn hidden">
+              Povolit moji GPS polohu
+            </button>
+
+            <!-- Start Real 3D Navigation -->
+            <button type="button" id="start-nav-btn" class="primary-btn hidden">
+              <span class="btn-label">Spustit navigaci</span>
+              <span class="btn-spinner" aria-hidden="true"></span>
+            </button>
           </div>
         </div>
       </div>
 
-      <!-- ================= ACTIVE LIVE GPS 3D NAVIGATION HUD ================= -->
+      <!-- ================= ACTIVE 3D GPS NAVIGATION HUD ================= -->
       <div id="nav-hud" class="nav-hud hidden">
-        <!-- Top Bar -->
+        <!-- Top Bar: Close + Pause/Resume on left, Route status on right -->
         <div class="hud-top">
-          <button id="close-nav-btn" class="hud-circle-btn" aria-label="Ukončit navigaci" title="Ukončit navigaci">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
+          <div class="hud-top-left">
+            <button id="close-nav-btn" class="hud-circle-btn" aria-label="Ukončit navigaci" title="Ukončit navigaci">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+            <button id="pause-nav-btn" class="hud-circle-btn" aria-label="Pozastavit navigaci" title="Pozastavit / Pokračovat">
+              <svg id="pause-icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                <rect x="6" y="5" width="4" height="14" rx="1.2" />
+                <rect x="14" y="5" width="4" height="14" rx="1.2" />
+              </svg>
+              <svg id="resume-icon" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                <polygon points="7 4 20 12 7 20 7 4" />
+              </svg>
+            </button>
+          </div>
 
           <div class="status-pill" id="status-pill">
             <span class="status-dot" id="status-dot"></span>
@@ -136,14 +150,14 @@
           </div>
         </div>
 
-        <!-- Right Vertical Controls (IMG_6624.png style) -->
+        <!-- Right Vertical Controls -->
         <div class="hud-right">
           <div class="hud-pill-stack">
             <button id="tilt-toggle-btn" class="hud-stack-btn active" title="3D / 2D pohled" aria-label="Přepnout 3D pohled">
               <span id="tilt-toggle-label">3D</span>
             </button>
             <div class="hud-stack-divider"></div>
-            <button id="recenter-btn" class="hud-stack-btn active" title="Sledovat moji polohu" aria-label="Vycentrovat na polohu">
+            <button id="recenter-btn" class="hud-stack-btn active" title="Vycentrovat na polohu" aria-label="Vycentrovat na moji polohu">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3" />
                 <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
@@ -183,28 +197,24 @@
           </div>
         </div>
 
-        <!-- Bottom Mobile-First Rally Pacenotes Sheet: PREV | HUGE NOW | NEXT -->
+        <!-- Bottom Rally Pacenotes Sheet: Předchozí | VELKÉ AKTUÁLNÍ | Budoucí -->
         <section id="pacenote-sheet" class="pacenote-sheet" aria-label="Rally pacenotes">
           <button id="sheet-handle-btn" class="sheet-handle-btn" aria-label="Rozbalit všechny zatáčky">
             <span class="sheet-handle"></span>
           </button>
 
-          <!-- Main 3-Column Strip: Předchozí | VELKÉ AKTUÁLNÍ | Budoucí -->
           <div class="pacenote-trio">
-            <!-- Previous note -->
             <div class="trio-side trio-prev">
               <div class="trio-label">předchozí</div>
               <div id="prev-code" class="trio-code trio-code-prev">—</div>
             </div>
 
-            <!-- Current HUGE pacenote -->
             <div class="trio-center">
               <div id="now-label" class="now-label">now</div>
               <div id="hero-code" class="hero-code">R4</div>
               <div id="hero-evo" class="hero-evo">OPENS</div>
             </div>
 
-            <!-- Next note -->
             <div class="trio-side trio-next">
               <div id="next1-dist" class="trio-label">30 m</div>
               <div id="next1-code" class="trio-code">L4+ → 6</div>
@@ -215,7 +225,6 @@
             </div>
           </div>
 
-          <!-- Expandable Roadbook -->
           <div id="roadbook-panel" class="roadbook-panel">
             <div class="roadbook-header">
               <span id="roadbook-summary">0 zatáček</span>

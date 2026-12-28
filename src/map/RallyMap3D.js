@@ -347,9 +347,9 @@ export class RallyMap3D {
       style: DARK_RALLY_STYLE,
       center: [15.5, 49.8],
       zoom: 7,
-      pitch: 45,
+      pitch: 0,
       bearing: 0,
-      maxPitch: 70,
+      maxPitch: 68,
       antialias: true,
       attributionControl: false,
     });
@@ -436,37 +436,49 @@ export class RallyMap3D {
       const bounds = new maplibregl.LngLatBounds();
       for (const s of route.samples) bounds.extend([s.lon, s.lat]);
       this.map.fitBounds(bounds, {
-        padding: { top: 130, bottom: 200, left: 48, right: 48 },
-        pitch: 45,
+        padding: { top: 110, bottom: 200, left: 40, right: 40 },
+        pitch: 0,
+        bearing: 0,
         maxZoom: 15,
-        duration: 850,
+        duration: 700,
       });
     }
   }
 
-  updateNavigationPose({ lon, lat, bearingDeg, isBraking = false, follow = true, zoom = 16.2 }) {
+  enter2DPickerView() {
+    this.map.easeTo({
+      pitch: 0,
+      bearing: 0,
+      padding: { top: 0, bottom: 0, left: 0, right: 0 },
+      duration: 500,
+    });
+  }
+
+  updateNavigationPose({ lon, lat, bearingDeg, isBraking = false, follow = true, zoom = 16.4 }) {
     this.carLayer.setPose(lon, lat, bearingDeg, isBraking);
 
     if (follow) {
       const h = this.containerEl.clientHeight || 700;
-      this.map.jumpTo({
+      this.map.easeTo({
         center: [lon, lat],
         bearing: bearingDeg,
         pitch: this.is3DTilt ? 62 : 0,
         zoom,
-        padding: { top: 40, bottom: Math.round(h * 0.34), left: 0, right: 0 },
+        padding: { top: 40, bottom: Math.round(h * 0.32), left: 0, right: 0 },
+        duration: 450,
       });
     }
   }
 
-  snapNavigationCamera({ lon, lat, bearingDeg, zoom = 16.2 }) {
+  snapNavigationCamera({ lon, lat, bearingDeg, zoom = 16.4 }) {
     const h = this.containerEl.clientHeight || 700;
-    this.map.jumpTo({
+    this.map.flyTo({
       center: [lon, lat],
       bearing: bearingDeg,
       pitch: this.is3DTilt ? 62 : 0,
       zoom,
-      padding: { top: 40, bottom: Math.round(h * 0.34), left: 0, right: 0 },
+      padding: { top: 40, bottom: Math.round(h * 0.32), left: 0, right: 0 },
+      duration: 750,
     });
   }
 
@@ -475,8 +487,8 @@ export class RallyMap3D {
     this.map.easeTo({ pitch: enabled ? 62 : 0, duration: 400 });
   }
 
-  flyTo(lat, lon, zoom = 14) {
-    this.map.flyTo({ center: [lon, lat], zoom, pitch: 45, duration: 850 });
+  flyTo2D(lat, lon, zoom = 14) {
+    this.map.flyTo({ center: [lon, lat], zoom, pitch: 0, bearing: 0, duration: 750 });
   }
 
   zoomIn() {
