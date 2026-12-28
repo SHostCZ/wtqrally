@@ -544,6 +544,40 @@ input {
   box-shadow: 0 0 8px rgba(251, 146, 60, 0.7);
 }
 
+.track-car-btn {
+  pointer-events: auto;
+  position: absolute;
+  left: 14px;
+  bottom: 206px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--text);
+  color: #0b0d10;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.track-car-btn.tracking {
+  background: var(--surface);
+  color: var(--accent-green);
+  border-color: rgba(74, 222, 128, 0.35);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.track-car-btn:active {
+  transform: scale(0.96);
+}
+
 .hud-right {
   position: absolute;
   right: 14px;

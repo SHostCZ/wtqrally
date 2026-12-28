@@ -47,6 +47,7 @@ const dom = {
   tiltToggleBtn: document.getElementById('tilt-toggle-btn'),
   tiltToggleLabel: document.getElementById('tilt-toggle-label'),
   recenterBtn: document.getElementById('recenter-btn'),
+  trackCarLabel: document.getElementById('track-car-label'),
   audioToggleBtn: document.getElementById('audio-toggle-btn'),
   audioIconOn: document.getElementById('audio-icon-on'),
   audioIconOff: document.getElementById('audio-icon-off'),
@@ -117,6 +118,11 @@ function formatDuration(sec) {
   return `${h} h ${m} min`;
 }
 
+function updateTrackCarUI() {
+  dom.recenterBtn.classList.toggle('tracking', state.followCamera);
+  dom.trackCarLabel.textContent = state.followCamera ? 'Sleduji auto' : 'Sledovat auto';
+}
+
 /* ================= UNIFIED MAP (2D PICKER -> 3D NAVIGATION) ================= */
 
 const map3D = new RallyMap3D(dom.mapContainer, {
@@ -125,91 +131,140 @@ const map3D = new RallyMap3D(dom.mapContainer, {
     setDestination({ lat, lon, label: `${lat.toFixed(4)}, ${lon.toFixed(4)}` });
   },
   onUserDrag: () => {
-    if (state.inNav) {
+    if (state.inNav && state.followCamera) {
       state.followCamera = false;
-      dom.recenterBtn.classList.remove('active');
+      updateTrackCarUI();
     }
   },
 });
 
-/* ================= LIVE GPS TRACKING (START = ALWAYS YOUR GPS) ================= */
+/* ================= LIVE GPS TRACKING (iOS SAFARI OPTIMIZED) ================= */
 
-function startContinuousGps() {
+function applyGpsFix(pos) {
+  const lat = pos.coords.latitude;
+  const lon = pos.coords.longitude;
+  const speedMs = Math.max(0, pos.coords.speed || 0);
+  const gpsHeading = Number.isFinite(pos.coords.heading) ? pos.coords.heading : null;
+
+  let bearingDeg = state.currentBearingDeg;
+  if (gpsHeading !== null && speedMs > 0.6) {
+    bearingDeg = gpsHeading;
+  } else if (state.gpsPos) {
+    const moved = haversineMeters(state.gpsPos.lat, state.gpsPos.lon, lat, lon);
+    if (moved > 3) {
+      const dLon = ((lon - state.gpsPos.lon) * Math.PI) / 180;
+      const lat1 = (state.gpsPos.lat * Math.PI) / 180;
+      const lat2 = (lat * Math.PI) / 180;
+      const y = Math.sin(dLon) * Math.cos(lat2);
+      const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+      bearingDeg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+    }
+  }
+
+  const wasLocked = state.gpsLocked;
+  state.gpsPos = {
+    lat,
+    lon,
+    label: 'Moje GPS poloha',
+    speedMs,
+    bearingDeg,
+    accuracy: pos.coords.accuracy || 20,
+  };
+  state.gpsLocked = true;
+  dom.gpsBadgeDot.classList.add('locked');
+  dom.gpsPromptBtn.classList.add('hidden');
+
+  if (!state.hasCenteredOnGps) {
+    state.hasCenteredOnGps = true;
+    map3D.flyTo2D(lat, lon, 15);
+    if (!state.destination) {
+      dom.mapRouteStats.textContent = 'GPS aktivní · start je tvoje poloha';
+    }
+  }
+
+  if (!wasLocked && state.destination && !state.inNav) {
+    recalculateRoute(true);
+  }
+
+  if (!state.inNav) {
+    map3D.carLayer.setPose(lon, lat, bearingDeg, false);
+  } else if (!state.isPaused) {
+    handleLiveGpsNavUpdate(state.gpsPos);
+  }
+}
+
+function handleGpsError(err, fromUserGesture = false) {
+  if (state.gpsLocked) return;
+  dom.gpsPromptBtn.classList.remove('hidden');
+  if (err?.code === 1) {
+    dom.mapRouteStats.textContent =
+      'Poloha zakázána — povol ji v iPhone: Nastavení → Soukromí → Polohové služby → Safari';
+  } else if (err?.code === 2) {
+    dom.mapRouteStats.textContent = 'GPS signál nedostupný — zkus to venku nebo klepni znovu';
+  } else if (fromUserGesture) {
+    dom.mapRouteStats.textContent = 'Čas vypršel — zkus klepnout na Povolit GPS znovu';
+  } else {
+    dom.mapRouteStats.textContent = 'Klepni na „Povolit moji GPS polohu“ níže';
+  }
+}
+
+function startWatchLoop(highAccuracy = true) {
+  if (!navigator.geolocation) return;
+  if (state.gpsWatchId !== null) {
+    navigator.geolocation.clearWatch(state.gpsWatchId);
+  }
+  state.gpsWatchId = navigator.geolocation.watchPosition(
+    (pos) => applyGpsFix(pos),
+    (err) => {
+      if (highAccuracy && err?.code === 3) {
+        startWatchLoop(false);
+      } else {
+        handleGpsError(err, false);
+      }
+    },
+    { enableHighAccuracy: highAccuracy, maximumAge: 5000, timeout: 15000 }
+  );
+}
+
+/**
+ * iOS Safari requires getCurrentPosition() inside a direct user tap to reliably
+ * show the native Location prompt and lock immediately indoors or outdoors.
+ */
+function requestGpsFix(fromUserGesture = false) {
   if (!navigator.geolocation) {
     dom.mapRouteStats.textContent = 'GPS není v tomto prohlížeči podporována';
     return;
   }
 
-  if (state.gpsWatchId !== null) {
-    navigator.geolocation.clearWatch(state.gpsWatchId);
+  if (fromUserGesture) {
+    dom.mapRouteStats.textContent = 'Zjišťuji tvoji iOS GPS polohu…';
   }
 
-  state.gpsWatchId = navigator.geolocation.watchPosition(
+  navigator.geolocation.getCurrentPosition(
     (pos) => {
-      const lat = pos.coords.latitude;
-      const lon = pos.coords.longitude;
-      const speedMs = Math.max(0, pos.coords.speed || 0);
-      const gpsHeading = Number.isFinite(pos.coords.heading) ? pos.coords.heading : null;
-
-      let bearingDeg = state.currentBearingDeg;
-      if (gpsHeading !== null && speedMs > 0.6) {
-        bearingDeg = gpsHeading;
-      } else if (state.gpsPos) {
-        const moved = haversineMeters(state.gpsPos.lat, state.gpsPos.lon, lat, lon);
-        if (moved > 3) {
-          const dLon = ((lon - state.gpsPos.lon) * Math.PI) / 180;
-          const lat1 = (state.gpsPos.lat * Math.PI) / 180;
-          const lat2 = (lat * Math.PI) / 180;
-          const y = Math.sin(dLon) * Math.cos(lat2);
-          const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-          bearingDeg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-        }
-      }
-
-      const wasLocked = state.gpsLocked;
-      state.gpsPos = {
-        lat,
-        lon,
-        label: 'Moje GPS poloha',
-        speedMs,
-        bearingDeg,
-        accuracy: pos.coords.accuracy || 20,
-      };
-      state.gpsLocked = true;
-      dom.gpsBadgeDot.classList.add('locked');
-      dom.gpsPromptBtn.classList.add('hidden');
-
-      if (!state.hasCenteredOnGps) {
-        state.hasCenteredOnGps = true;
-        map3D.flyTo2D(lat, lon, 14.5);
-        if (!state.destination) {
-          dom.mapRouteStats.textContent = 'GPS aktivní · start je tvoje poloha';
-        }
-      }
-
-      if (!wasLocked && state.destination && !state.inNav) {
-        recalculateRoute(true);
-      }
-
-      if (!state.inNav) {
-        map3D.carLayer.setPose(lon, lat, bearingDeg, false);
-      } else if (!state.isPaused) {
-        handleLiveGpsNavUpdate(state.gpsPos);
+      applyGpsFix(pos);
+      startWatchLoop(true);
+    },
+    (err) => {
+      if (err?.code === 3) {
+        // High-accuracy GPS timed out indoors -> fall back immediately to Wi-Fi/cell coarse fix
+        navigator.geolocation.getCurrentPosition(
+          (pos2) => {
+            applyGpsFix(pos2);
+            startWatchLoop(true);
+          },
+          (err2) => handleGpsError(err2, fromUserGesture),
+          { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 }
+        );
+      } else {
+        handleGpsError(err, fromUserGesture);
       }
     },
-    () => {
-      if (!state.gpsLocked) {
-        dom.gpsPromptBtn.classList.remove('hidden');
-        if (!state.destination) {
-          dom.mapRouteStats.textContent = 'Povol GPS, aby start byl vždy tvoje poloha';
-        }
-      }
-    },
-    { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+    { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
   );
 }
 
-startContinuousGps();
+requestGpsFix(false);
 
 /* ================= DESTINATION & ROUTING ================= */
 
@@ -324,7 +379,7 @@ function handleLiveGpsNavUpdate(gps) {
     bearingDeg,
     isBraking: false,
     follow: state.followCamera,
-    zoom: state.profile === 'cycling' ? 16.8 : 16.4,
+    zoom: state.profile === 'cycling' ? 17.9 : 17.6,
   });
 
   updateNavHud();
@@ -378,7 +433,7 @@ function enterNavigation() {
   map3D.setPinsVisible(false);
   dom.pickerUi.classList.add('hidden');
   dom.navHud.classList.remove('hidden');
-  dom.recenterBtn.classList.add('active');
+  updateTrackCarUI();
   dom.tiltToggleBtn.classList.add('active');
   dom.tiltToggleLabel.textContent = '3D';
   updatePauseUI();
@@ -398,7 +453,7 @@ function enterNavigation() {
     lon: initLon,
     lat: initLat,
     bearingDeg: initBearing,
-    zoom: state.profile === 'cycling' ? 16.8 : 16.4,
+    zoom: state.profile === 'cycling' ? 17.9 : 17.6,
   });
 
   updateNavHud();
@@ -622,15 +677,14 @@ dom.profileToggleBtn.addEventListener('click', () => {
 
 dom.locateGpsBtn.addEventListener('click', () => {
   if (state.gpsPos) {
-    map3D.flyTo2D(state.gpsPos.lat, state.gpsPos.lon, 15);
+    map3D.flyTo2D(state.gpsPos.lat, state.gpsPos.lon, 15.5);
   } else {
-    startContinuousGps();
+    requestGpsFix(true);
   }
 });
 
 dom.gpsPromptBtn.addEventListener('click', () => {
-  dom.mapRouteStats.textContent = 'Žádám o povolení GPS…';
-  startContinuousGps();
+  requestGpsFix(true);
 });
 
 dom.mapZoomIn.addEventListener('click', () => map3D.zoomIn());
@@ -645,7 +699,7 @@ dom.mapClearBtn.addEventListener('click', () => {
   dom.mapInstruction.textContent = 'Klepni na 2D mapu kam chceš jet';
   dom.mapRouteStats.textContent = state.gpsLocked
     ? 'GPS aktivní · start je tvoje poloha'
-    : 'Povol GPS, aby start byl vždy tvoje poloha';
+    : 'Klepni na „Povolit moji GPS polohu“ níže';
   map3D.setPins(null, null);
   map3D.setRoute(null, false);
 });
@@ -663,13 +717,15 @@ dom.tiltToggleBtn.addEventListener('click', () => {
 
 dom.recenterBtn.addEventListener('click', () => {
   state.followCamera = true;
-  dom.recenterBtn.classList.add('active');
-  if (state.gpsPos) {
+  updateTrackCarUI();
+  const targetLat = state.gpsPos?.lat ?? state.route?.samples?.[0]?.lat;
+  const targetLon = state.gpsPos?.lon ?? state.route?.samples?.[0]?.lon;
+  if (targetLat != null && targetLon != null) {
     map3D.snapNavigationCamera({
-      lon: state.gpsPos.lon,
-      lat: state.gpsPos.lat,
+      lon: targetLon,
+      lat: targetLat,
       bearingDeg: state.currentBearingDeg,
-      zoom: state.profile === 'cycling' ? 16.8 : 16.4,
+      zoom: state.profile === 'cycling' ? 17.9 : 17.6,
     });
   }
 });

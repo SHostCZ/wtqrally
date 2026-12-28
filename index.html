@@ -109,8 +109,8 @@
               </button>
             </div>
 
-            <!-- Shown when iPhone / browser needs a tap to grant GPS permission -->
-            <button type="button" id="gps-prompt-btn" class="gps-prompt-btn hidden">
+            <!-- Shown immediately until iOS/browser grants GPS lock -->
+            <button type="button" id="gps-prompt-btn" class="gps-prompt-btn">
               Povolit moji GPS polohu
             </button>
 
@@ -150,18 +150,20 @@
           </div>
         </div>
 
+        <!-- Dedicated Track Car Button (bottom-left above pacenotes sheet) -->
+        <button id="recenter-btn" class="track-car-btn tracking" aria-label="Sledovat auto" title="Sledovat auto">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+          </svg>
+          <span id="track-car-label">Sleduji auto</span>
+        </button>
+
         <!-- Right Vertical Controls -->
         <div class="hud-right">
           <div class="hud-pill-stack">
             <button id="tilt-toggle-btn" class="hud-stack-btn active" title="3D / 2D pohled" aria-label="Přepnout 3D pohled">
               <span id="tilt-toggle-label">3D</span>
-            </button>
-            <div class="hud-stack-divider"></div>
-            <button id="recenter-btn" class="hud-stack-btn active" title="Vycentrovat na polohu" aria-label="Vycentrovat na moji polohu">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-              </svg>
             </button>
             <div class="hud-stack-divider"></div>
             <button id="audio-toggle-btn" class="hud-stack-btn active" title="Hlasový spolujezdec" aria-label="Hlasový spolujezdec">

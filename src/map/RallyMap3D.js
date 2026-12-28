@@ -308,7 +308,7 @@ class Rally3DLayer {
     if (this.carVisible) {
       const merc = maplibregl.MercatorCoordinate.fromLngLat([this.lng, this.lat], 0);
       const meterScale = merc.meterInMercatorCoordinateUnits();
-      const visualBoost = Math.max(3.6, Math.pow(2, 17.0 - zoom) * 2.1);
+      const visualBoost = Math.max(2.0, Math.pow(2, 17.6 - zoom) * 1.65);
       const s = meterScale * visualBoost;
 
       const rotZ = new THREE.Matrix4().makeRotationZ((-this.bearingDeg * Math.PI) / 180);
@@ -454,7 +454,7 @@ export class RallyMap3D {
     });
   }
 
-  updateNavigationPose({ lon, lat, bearingDeg, isBraking = false, follow = true, zoom = 16.4 }) {
+  updateNavigationPose({ lon, lat, bearingDeg, isBraking = false, follow = true, zoom = 17.6 }) {
     this.carLayer.setPose(lon, lat, bearingDeg, isBraking);
 
     if (follow) {
@@ -462,29 +462,29 @@ export class RallyMap3D {
       this.map.easeTo({
         center: [lon, lat],
         bearing: bearingDeg,
-        pitch: this.is3DTilt ? 62 : 0,
+        pitch: this.is3DTilt ? 46 : 0,
         zoom,
-        padding: { top: 40, bottom: Math.round(h * 0.32), left: 0, right: 0 },
-        duration: 450,
+        padding: { top: 40, bottom: Math.round(h * 0.28), left: 0, right: 0 },
+        duration: 400,
       });
     }
   }
 
-  snapNavigationCamera({ lon, lat, bearingDeg, zoom = 16.4 }) {
+  snapNavigationCamera({ lon, lat, bearingDeg, zoom = 17.6 }) {
     const h = this.containerEl.clientHeight || 700;
     this.map.flyTo({
       center: [lon, lat],
       bearing: bearingDeg,
-      pitch: this.is3DTilt ? 62 : 0,
+      pitch: this.is3DTilt ? 46 : 0,
       zoom,
-      padding: { top: 40, bottom: Math.round(h * 0.32), left: 0, right: 0 },
-      duration: 750,
+      padding: { top: 40, bottom: Math.round(h * 0.28), left: 0, right: 0 },
+      duration: 650,
     });
   }
 
   set3DTilt(enabled) {
     this.is3DTilt = enabled;
-    this.map.easeTo({ pitch: enabled ? 62 : 0, duration: 400 });
+    this.map.easeTo({ pitch: enabled ? 46 : 0, duration: 380 });
   }
 
   flyTo2D(lat, lon, zoom = 14) {
