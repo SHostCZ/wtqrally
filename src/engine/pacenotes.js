@@ -138,32 +138,33 @@ function signedCurvature(p0, p1, p2) {
 }
 
 /**
- * Classify radius (meters) into rally grade 1–6 (or 0 for straight) and +/- modifier.
+ * Classify radius (meters) into authentic WRC rally grade 1–6 (or 0 for straight) and +/- modifier.
+ * 6 = fastest gentle bend (green), 1 = tightest bend (red).
  */
 export function radiusToGrade(radiusM) {
-  if (!Number.isFinite(radiusM) || radiusM >= 430) {
+  if (!Number.isFinite(radiusM) || radiusM >= 520) {
     return { grade: 0, modifier: '' };
   }
-  if (radiusM < 24) {
-    return { grade: 1, modifier: radiusM < 15 ? '-' : '' };
+  if (radiusM < 22) {
+    return { grade: 1, modifier: radiusM < 14 ? '-' : '' };
   }
-  if (radiusM < 50) {
-    const mod = radiusM > 40 ? '+' : radiusM < 31 ? '-' : '';
+  if (radiusM < 46) {
+    const mod = radiusM > 37 ? '+' : radiusM < 29 ? '-' : '';
     return { grade: 2, modifier: mod };
   }
-  if (radiusM < 92) {
-    const mod = radiusM > 76 ? '+' : radiusM < 62 ? '-' : '';
+  if (radiusM < 82) {
+    const mod = radiusM > 68 ? '+' : radiusM < 56 ? '-' : '';
     return { grade: 3, modifier: mod };
   }
-  if (radiusM < 160) {
-    const mod = radiusM > 135 ? '+' : radiusM < 108 ? '-' : '';
+  if (radiusM < 145) {
+    const mod = radiusM > 122 ? '+' : radiusM < 98 ? '-' : '';
     return { grade: 4, modifier: mod };
   }
-  if (radiusM < 270) {
-    const mod = radiusM > 228 ? '+' : radiusM < 185 ? '-' : '';
+  if (radiusM < 250) {
+    const mod = radiusM > 212 ? '+' : radiusM < 172 ? '-' : '';
     return { grade: 5, modifier: mod };
   }
-  const mod = radiusM > 365 ? '+' : radiusM < 305 ? '-' : '';
+  const mod = radiusM > 410 ? '+' : radiusM < 300 ? '-' : '';
   return { grade: 6, modifier: mod };
 }
 
@@ -209,11 +210,15 @@ export function formatSpokenNote(note, nextNote, lang = 'cs') {
     phrase = isCs
       ? `${note.dir === 'L' ? 'Levý' : 'Pravý'} vracák`
       : `Hairpin ${note.dir === 'L' ? 'left' : 'right'}`;
+  } else if (note.isSquare) {
+    phrase = isCs
+      ? `${note.dir === 'L' ? 'Levá' : 'Pravá'} devadesát`
+      : `Square ${note.dir === 'L' ? 'left' : 'right'}`;
   } else {
     const gw = isCs ? gradeWordsCs[note.grade] : gradeWordsEn[note.grade];
     const modWord =
       note.modifier === '+'
-        ? isCs ? ' plus' : ' plus'
+        ? ' plus'
         : note.modifier === '-'
           ? isCs ? ' mínus' : ' minus'
           : '';
@@ -240,7 +245,11 @@ export function formatSpokenNote(note, nextNote, lang = 'cs') {
     const nextDir = isCs
       ? nextNote.dir === 'L' ? 'levá' : 'pravá'
       : nextNote.dir === 'L' ? 'left' : 'right';
-    const nextG = (isCs ? gradeWordsCs : gradeWordsEn)[nextNote.grade];
+    const nextG = nextNote.isHairpin
+      ? isCs ? 'vracák' : 'hairpin'
+      : nextNote.isSquare
+        ? isCs ? 'devadesát' : 'square'
+        : (isCs ? gradeWordsCs : gradeWordsEn)[nextNote.grade];
     phrase += isCs ? `, do ${nextDir} ${nextG}` : `, into ${nextDir} ${nextG}`;
   } else if (note.gapAfterRounded >= 30) {
     phrase += `, ${note.gapAfterRounded}`;
@@ -251,7 +260,7 @@ export function formatSpokenNote(note, nextNote, lang = 'cs') {
 
 /**
  * Main entry point: takes raw route waypoints [{ lat, lon, ele? }]
- * and produces the full 3D road dataset + rally pacenotes list.
+ * and produces high-resolution 3D road dataset + authentic WRC rally pacenotes.
  */
 export function buildRallyRoute(rawPoints, meta = {}) {
   if (!rawPoints || rawPoints.length < 2) {
@@ -262,41 +271,39 @@ export function buildRallyRoute(rawPoints, meta = {}) {
   const originLon = rawPoints[0].lon;
   const baseEle = rawPoints[0].ele ?? 0;
 
-  // Project to local metric coordinates
   const projected = rawPoints.map((pt) => {
     const { x, z } = projectLatLon(pt.lat, pt.lon, originLat, originLon);
     return {
       x,
-      y: ((pt.ele ?? baseEle) - baseEle) * 1.15, // subtle vertical exaggeration for 3D drama
+      y: ((pt.ele ?? baseEle) - baseEle) * 1.15,
       z,
       lat: pt.lat,
       lon: pt.lon,
     };
   });
 
-  // Resample at 6m intervals & lightly smooth
-  const resampled = resamplePolyline(projected, 6);
+  // High-resolution 2.5m resampling & gentle smoothing for silky smooth 3D road curves
+  const resampled = resamplePolyline(projected, 2.5);
   const samples = smoothSamples(resampled, 2);
   const n = samples.length;
 
-  // Compute tangent headings and multi-scale signed curvature
+  // Compute tangent headings and multi-scale signed curvature (window adapted for 2.5m step)
   for (let i = 0; i < n; i++) {
     const prev = samples[Math.max(0, i - 1)];
     const next = samples[Math.min(n - 1, i + 1)];
     samples[i].heading = Math.atan2(next.x - prev.x, next.z - prev.z);
 
-    // Combine short-window (12m) and medium-window (24m) curvature
+    // 10m short window + 22.5m medium window
     const kShort = signedCurvature(
-      samples[Math.max(0, i - 2)],
-      samples[i],
-      samples[Math.min(n - 1, i + 2)]
-    );
-    const kMed = signedCurvature(
       samples[Math.max(0, i - 4)],
       samples[i],
       samples[Math.min(n - 1, i + 4)]
     );
-    // Preserve sharp hairpins while keeping sweepers smooth
+    const kMed = signedCurvature(
+      samples[Math.max(0, i - 9)],
+      samples[i],
+      samples[Math.min(n - 1, i + 9)]
+    );
     const k = Math.abs(kShort) > Math.abs(kMed) * 1.25
       ? kShort * 0.65 + kMed * 0.35
       : kMed * 0.7 + kShort * 0.3;
@@ -309,19 +316,18 @@ export function buildRallyRoute(rawPoints, meta = {}) {
     samples[i].color = GRADE_COLORS[grade];
   }
 
-  // Smooth grade transitions slightly for visual cleanliness on the 3D ribbon
+  // Eliminate tiny single-sample color flicker
   const rawGrades = samples.map((s) => s.grade);
   for (let i = 1; i < n - 1; i++) {
-    // Eliminate single-sample flicker on straights
     if (rawGrades[i] !== 0 && rawGrades[i - 1] === 0 && rawGrades[i + 1] === 0) {
       samples[i].grade = 0;
       samples[i].color = GRADE_COLORS[0];
     }
   }
 
-  // Segment corners for rally pacenotes
-  const CURV_START = 1 / 380; // ~380m radius threshold to begin a corner
-  const CURV_END = 1 / 460;
+  // Segment corners for authentic rally pacenotes (including gentle green 6 bends >= 8°)
+  const CURV_START = 1 / 480;
+  const CURV_END = 1 / 560;
   const notes = [];
   let i = 0;
 
@@ -360,12 +366,12 @@ export function buildRallyRoute(rawPoints, meta = {}) {
     const totalAngleDeg = (totalAngleRad * 180) / Math.PI;
     const minRadius = maxAbsK > 1e-5 ? 1 / maxAbsK : Infinity;
 
-    // Filter out tiny road wiggles (< 14 degrees and gentle radius)
-    if (totalAngleDeg >= 14 || (minRadius < 120 && totalAngleDeg >= 10)) {
+    // Detect real curves down to gentle 8° green 6 bends
+    if (totalAngleDeg >= 8 || (minRadius < 140 && totalAngleDeg >= 6)) {
       const { grade, modifier } = radiusToGrade(minRadius);
-      const isHairpin = grade === 1 && totalAngleDeg >= 115;
+      const isHairpin = grade <= 2 && totalAngleDeg >= 120 && minRadius < 28;
+      const isSquare = !isHairpin && minRadius < 26 && totalAngleDeg >= 72 && totalAngleDeg <= 112 && length < 52;
 
-      // Determine evolution (OPENS / TIGHTENS / LONG / DON'T CUT)
       const midIdx = Math.floor((startIdx + endIdx) / 2);
       let firstHalfK = 0;
       let secondHalfK = 0;
@@ -379,23 +385,26 @@ export function buildRallyRoute(rawPoints, meta = {}) {
       let evolution = '';
       if (isHairpin && minRadius < 18) {
         evolution = "DON'T CUT";
-      } else if (secondHalfK > firstHalfK * 1.38 && grade <= 4) {
+      } else if (secondHalfK > firstHalfK * 1.35 && grade <= 4) {
         evolution = 'TIGHTENS';
-      } else if (firstHalfK > secondHalfK * 1.38 && grade <= 4) {
+      } else if (firstHalfK > secondHalfK * 1.35 && grade <= 4) {
         evolution = 'OPENS';
-      } else if (length > 135 && totalAngleDeg > 55) {
+      } else if (length > 105 && totalAngleDeg > 42) {
         evolution = 'LONG';
       }
 
       const dir = sign > 0 ? 'R' : 'L';
-      const effectiveGrade = grade || 6;
+      const effectiveGrade = isHairpin || isSquare ? 1 : (grade || 6);
+      const shortCode = isHairpin ? 'HP' : isSquare ? '90°' : `${effectiveGrade}${modifier}`;
+      const code = isHairpin ? `${dir} HP` : isSquare ? `${dir} 90°` : `${dir}${effectiveGrade}${modifier}`;
 
       notes.push({
         id: notes.length,
         dir,
         grade: effectiveGrade,
-        modifier: isHairpin ? '' : modifier,
+        modifier: isHairpin || isSquare ? '' : modifier,
         isHairpin,
+        isSquare,
         evolution,
         color: GRADE_COLORS[effectiveGrade],
         startIdx,
@@ -415,8 +424,8 @@ export function buildRallyRoute(rawPoints, meta = {}) {
         intoNext: false,
         gapAfter: 0,
         gapAfterRounded: 0,
-        code: isHairpin ? `${dir} HP` : `${dir}${effectiveGrade}${modifier}`,
-        shortCode: isHairpin ? 'HP' : `${effectiveGrade}${modifier}`,
+        code,
+        shortCode,
       });
     }
 

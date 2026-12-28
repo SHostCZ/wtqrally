@@ -59,6 +59,7 @@ const dom = {
   sheetHandleBtn: document.getElementById('sheet-handle-btn'),
   prevCode: document.getElementById('prev-code'),
   nowLabel: document.getElementById('now-label'),
+  heroArrow: document.getElementById('hero-arrow'),
   heroCode: document.getElementById('hero-code'),
   heroEvo: document.getElementById('hero-evo'),
   next1Dist: document.getElementById('next1-dist'),
@@ -373,9 +374,13 @@ function handleLiveGpsNavUpdate(gps) {
   const bearingDeg = gps.speedMs > 1.2 ? gps.bearingDeg : roadBearing;
   state.currentBearingDeg = bearingDeg;
 
+  // Snap car cleanly onto the road ribbon when within normal GPS sidewalk accuracy (< 30m)
+  const carLat = offRouteDistM < 30 ? sample.lat : gps.lat;
+  const carLon = offRouteDistM < 30 ? sample.lon : gps.lon;
+
   map3D.updateNavigationPose({
-    lon: gps.lon,
-    lat: gps.lat,
+    lon: carLon,
+    lat: carLat,
     bearingDeg,
     isBraking: false,
     follow: state.followCamera,
@@ -419,7 +424,6 @@ function updatePauseUI() {
 function enterNavigation() {
   if (!state.route) return;
 
-  // Unlock Web Speech API on iPhone Safari inside user click handler
   coDriver.unlock();
 
   state.inNav = true;
@@ -445,13 +449,11 @@ function enterNavigation() {
   const initBearing = headingRadToBearingDeg(first.heading);
   state.currentBearingDeg = initBearing;
 
-  const initLat = state.gpsPos ? state.gpsPos.lat : first.lat;
-  const initLon = state.gpsPos ? state.gpsPos.lon : first.lon;
-
-  map3D.carLayer.setPose(initLon, initLat, initBearing, false);
+  // Snap car onto the route start road so it aligns cleanly with the colored ribbon
+  map3D.carLayer.setPose(first.lon, first.lat, initBearing, false);
   map3D.snapNavigationCamera({
-    lon: initLon,
-    lat: initLat,
+    lon: first.lon,
+    lat: first.lat,
     bearingDeg: initBearing,
     zoom: state.profile === 'cycling' ? 17.9 : 17.6,
   });
@@ -496,6 +498,44 @@ function exitNavigation() {
 
 /* ================= PREV | HUGE NOW | NEXT HUD ================= */
 
+function formatRallySubtitle(note, nextNote) {
+  const isCs = coDriver.lang === 'cs';
+  const dirText = note.isHairpin
+    ? isCs ? (note.dir === 'L' ? 'LEVÝ VRACÁK' : 'PRAVÝ VRACÁK') : (note.dir === 'L' ? 'HAIRPIN LEFT' : 'HAIRPIN RIGHT')
+    : note.isSquare
+      ? isCs ? (note.dir === 'L' ? 'LEVÁ 90°' : 'PRAVÁ 90°') : (note.dir === 'L' ? 'SQUARE LEFT' : 'SQUARE RIGHT')
+      : isCs
+        ? `${note.dir === 'L' ? 'LEVÁ' : 'PRAVÁ'} ${note.grade}${note.modifier}`
+        : `${note.dir === 'L' ? 'LEFT' : 'RIGHT'} ${note.grade}${note.modifier}`;
+
+  const evoCs = {
+    OPENS: 'OTEVÍRÁ',
+    TIGHTENS: 'UTAHUJE',
+    LONG: 'DLOUHÁ',
+    "DON'T CUT": 'NEŘEŽ',
+  };
+  const evo = note.evolution ? (isCs ? evoCs[note.evolution] || note.evolution : note.evolution) : '';
+  if (evo) return `${dirText} · ${evo}`;
+  if (note.intoNext && nextNote) return `${dirText} → ${nextNote.shortCode}`;
+  return dirText;
+}
+
+function getHeroArrowSvg(type, color) {
+  if (type === 'STRAIGHT') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5m0 0-5 5m5-5 5 5"/></svg>`;
+  }
+  if (type === 'HP_R') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V9a5 5 0 0 1 10 0v8m0 0-3.5-3.5M17 17l3.5-3.5"/></svg>`;
+  }
+  if (type === 'HP_L') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20V9a5 5 0 0 0-10 0v8m0 0-3.5-3.5M7 17l3.5-3.5"/></svg>`;
+  }
+  if (type === 'R') {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19V11a5 5 0 0 1 5-5h7m0 0-4-4m4 4-4 4"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 19V11a5 5 0 0 0-5-5H6m0 0 4-4M6 6l4 4"/></svg>`;
+}
+
 function buildRoadbookUI(route) {
   dom.roadbookSummary.textContent = `${route.notes.length} zatáček · ${(route.totalDistanceM / 1000).toFixed(1)} km`;
   dom.roadbookList.innerHTML = '';
@@ -527,8 +567,9 @@ function updateNavHud() {
   const { route } = state;
   if (!route) return;
 
+  const remainingM = Math.max(0, route.totalDistanceM - state.currentDist);
+
   if (!state.isPaused && !state.isRerouting) {
-    const remainingM = Math.max(0, route.totalDistanceM - state.currentDist);
     const remKm = remainingM / 1000;
     const remText = remKm >= 1 ? `${remKm.toFixed(1)} km` : `${Math.round(remainingM)} m`;
     const fracRem = route.totalDistanceM > 0 ? remainingM / route.totalDistanceM : 0;
@@ -558,10 +599,12 @@ function updateNavHud() {
   if (curr) {
     const distToCurr = Math.max(0, curr.startDist - state.currentDist);
     dom.nowLabel.textContent =
-      distToCurr <= 45 ? 'now' : `za ${roundRallyDistance(distToCurr) || Math.round(distToCurr)} m`;
+      distToCurr <= 45 ? 'nyní' : `za ${roundRallyDistance(distToCurr) || Math.round(distToCurr)} m`;
+    const arrowType = curr.isHairpin ? `HP_${curr.dir}` : curr.dir;
+    dom.heroArrow.innerHTML = getHeroArrowSvg(arrowType, curr.color);
     dom.heroCode.textContent = curr.code;
     dom.heroCode.style.color = curr.color;
-    dom.heroEvo.textContent = curr.evolution || (curr.intoNext && next1 ? `→ ${next1.shortCode}` : '');
+    dom.heroEvo.textContent = formatRallySubtitle(curr, next1);
 
     if (state.activeNoteId !== curr.id) {
       state.activeNoteId = curr.id;
@@ -569,20 +612,33 @@ function updateNavHud() {
       const activeRow = dom.roadbookList.querySelector(`[data-note-id="${curr.id}"]`);
       if (activeRow) activeRow.classList.add('active');
     }
+  } else if (remainingM > 35) {
+    // Straight stretch to finish — never show premature FINISH while >35m remain!
+    const remRounded = roundRallyDistance(remainingM) || Math.round(remainingM);
+    dom.nowLabel.textContent = `cíl za ${remRounded} m`;
+    dom.heroArrow.innerHTML = getHeroArrowSvg('STRAIGHT', '#FFFFFF');
+    dom.heroCode.textContent = 'FLAT';
+    dom.heroCode.style.color = '#FFFFFF';
+    dom.heroEvo.textContent = coDriver.lang === 'cs' ? `ROVINKA · ${remRounded} M` : `STRAIGHT · ${remRounded} M`;
   } else {
     dom.nowLabel.textContent = 'cíl';
+    dom.heroArrow.innerHTML = '';
     dom.heroCode.textContent = 'FINISH';
     dom.heroCode.style.color = '#4ADE80';
-    dom.heroEvo.textContent = '';
+    dom.heroEvo.textContent = coDriver.lang === 'cs' ? 'JSI V CÍLI' : 'ARRIVED';
   }
 
   if (next1) {
     const d1 = Math.max(0, next1.startDist - state.currentDist);
     dom.next1Dist.textContent = `${roundRallyDistance(d1) || Math.round(d1)} m`;
     dom.next1Code.innerHTML = renderLinkedNoteHtml(next1, next2);
+  } else if (remainingM > 35) {
+    const remRounded = roundRallyDistance(remainingM) || Math.round(remainingM);
+    dom.next1Dist.textContent = `${remRounded} m`;
+    dom.next1Code.innerHTML = '<span style="color:#4ADE80">CÍL</span>';
   } else {
-    dom.next1Dist.textContent = 'cíl';
-    dom.next1Code.innerHTML = '<span style="color:#4ADE80">FINISH</span>';
+    dom.next1Dist.textContent = '—';
+    dom.next1Code.innerHTML = '<span style="color:#5c6675">—</span>';
   }
 
   if (next2) {

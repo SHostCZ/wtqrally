@@ -199,16 +199,18 @@ class Rally3DLayer {
       };
     });
 
-    // Build dark outer casing + vivid color-coded curvature center ribbon
-    const casingMesh = this._createRibbon(pts, 12.5, 0.04, false);
-    const colorMesh = this._createRibbon(pts, 7.8, 0.12, true);
+    // Sleek, high-resolution road ribbon (fits real road lane cleanly without covering buildings)
+    const casingMesh = this._createRibbon(pts, 4.3, 0.04, false);
+    const colorMesh = this._createRibbon(pts, 2.85, 0.12, true);
     this.routeMeshGroup.add(casingMesh, colorMesh);
   }
 
   _createRibbon(pts, halfWidth, zHeight, useGradeColors) {
     const n = pts.length;
-    const positions = new Float32Array(n * 2 * 3);
-    const colors = new Float32Array(n * 2 * 3);
+    const capSteps = 8; // smooth semicircular start & end caps
+    const totalVerts = n * 2 + (capSteps + 2) * 2;
+    const positions = new Float32Array(totalVerts * 3);
+    const colors = new Float32Array(totalVerts * 3);
     const indices = [];
     const tmpColor = new THREE.Color();
     const casingColor = new THREE.Color(0x07090c);
@@ -223,7 +225,6 @@ class Rally3DLayer {
       tx /= len;
       ty /= len;
 
-      // Perpendicular normal in XY Mercator plane
       const nx = -ty;
       const ny = tx;
 
@@ -254,6 +255,43 @@ class Rally3DLayer {
         indices.push(a, b, c, b, d, c);
       }
     }
+
+    // Add rounded semicircle caps at start and end so the road never looks chopped off
+    const addCap = (centerPt, dirX, dirY, baseVertIdx) => {
+      const cColor = useGradeColors ? new THREE.Color(centerPt.color) : casingColor;
+      const baseAngle = Math.atan2(dirY, dirX);
+      // Center vertex
+      positions[baseVertIdx * 3] = centerPt.x;
+      positions[baseVertIdx * 3 + 1] = centerPt.y;
+      positions[baseVertIdx * 3 + 2] = zHeight;
+      colors[baseVertIdx * 3] = cColor.r;
+      colors[baseVertIdx * 3 + 1] = cColor.g;
+      colors[baseVertIdx * 3 + 2] = cColor.b;
+
+      for (let s = 0; s <= capSteps; s++) {
+        const ang = baseAngle - Math.PI / 2 + (Math.PI * s) / capSteps;
+        const vi = baseVertIdx + 1 + s;
+        positions[vi * 3] = centerPt.x + Math.cos(ang) * halfWidth;
+        positions[vi * 3 + 1] = centerPt.y + Math.sin(ang) * halfWidth;
+        positions[vi * 3 + 2] = zHeight;
+        colors[vi * 3] = cColor.r;
+        colors[vi * 3 + 1] = cColor.g;
+        colors[vi * 3 + 2] = cColor.b;
+        if (s > 0) {
+          indices.push(baseVertIdx, vi - 1, vi);
+        }
+      }
+    };
+
+    const sDx = pts[0].x - pts[1].x;
+    const sDy = pts[0].y - pts[1].y;
+    const sLen = Math.hypot(sDx, sDy) || 1;
+    addCap(pts[0], sDx / sLen, sDy / sLen, n * 2);
+
+    const eDx = pts[n - 1].x - pts[n - 2].x;
+    const eDy = pts[n - 1].y - pts[n - 2].y;
+    const eLen = Math.hypot(eDx, eDy) || 1;
+    addCap(pts[n - 1], eDx / eLen, eDy / eLen, n * 2 + capSteps + 2);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
